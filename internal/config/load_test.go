@@ -56,6 +56,17 @@ func TestEmbeddedRegistrySpecsAreStructurallyValid(t *testing.T) {
 			if s.Package == "" {
 				t.Errorf("%s: npm backend with no package", name)
 			}
+		case "meta":
+			if len(s.Depends) == 0 {
+				t.Errorf("%s: meta backend with no depends", name)
+			}
+			for _, m := range s.Depends {
+				if dep, ok := specs[m]; !ok {
+					t.Errorf("%s: depends on unknown spec %q", name, m)
+				} else if dep.IsMeta() {
+					t.Errorf("%s: depends on meta-package %q (nesting is not supported)", name, m)
+				}
+			}
 		default:
 			t.Errorf("%s: unknown backend %q", name, s.Backend)
 		}

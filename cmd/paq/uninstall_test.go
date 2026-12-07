@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,6 +148,19 @@ func TestRunUninstallMultiAppFailsFastOnUnknownName(t *testing.T) {
 
 	if _, statErr := os.Stat(rgPath); statErr != nil {
 		t.Errorf("rg should not have been removed when a later argument is invalid, stat err = %v", statErr)
+	}
+}
+
+// TestRunUninstallMetaPackageHints verifies that uninstalling a meta-package
+// (never installed itself) fails with a hint naming its members.
+func TestRunUninstallMetaPackageHints(t *testing.T) {
+	withStateHome(t, t.TempDir())
+	withConfigHome(t, t.TempDir())
+
+	err := runUninstall(uninstallCmd, []string{"modern-unix"})
+	var he hintError
+	if !errors.As(err, &he) || !strings.Contains(he.msg, "meta-package") || !strings.Contains(he.hint, "paq uninstall bat") {
+		t.Fatalf("err = %#v, want a meta-package hintError", err)
 	}
 }
 

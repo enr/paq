@@ -387,6 +387,38 @@ func TestRunInstallMultiArgFailsFastOnUnknownName(t *testing.T) {
 	}
 }
 
+func TestExpandMetaArgs(t *testing.T) {
+	cfg := &config.Config{
+		Specs: map[string]config.Spec{
+			"ripgrep": {Backend: "github"},
+			"bat":     {Backend: "github"},
+			"tools":   {Backend: "meta", Depends: []string{"ripgrep", "bat"}},
+			"nested":  {Backend: "meta", Depends: []string{"tools"}},
+			"broken":  {Backend: "meta", Depends: []string{"nope"}},
+		},
+		Apps: map[string]config.AppEntry{"pinned": {Use: "tools"}},
+	}
+
+	got, err := expandMetaArgs(cfg, []string{"bat@1.0", "tools", "ripgrep", "pinned"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "bat@1.0,ripgrep,bat,pinned"; strings.Join(got, ",") != want {
+		t.Errorf("expandMetaArgs = %v, want %s", got, want)
+	}
+
+	for _, arg := range []string{"tools@1.0", "nested", "broken"} {
+		if _, err := expandMetaArgs(cfg, []string{arg}); err == nil {
+			t.Errorf("expandMetaArgs(%q): expected an error", arg)
+		}
+	}
+
+	withFlag(t, &flagInstallDest, "/opt/x")
+	if _, err := expandMetaArgs(cfg, []string{"tools"}); err == nil || !strings.Contains(err.Error(), "--dest") {
+		t.Errorf("expandMetaArgs with --dest: err = %v, want a --dest error", err)
+	}
+}
+
 // The cosign prompt defaults to paq's private copy and aborts on "a".
 func TestCosignPrompt(t *testing.T) {
 	for input, want := range map[string]error{

@@ -95,6 +95,10 @@ type Spec struct {
 	// (e.g. "linux/amd64" or "linux"). Empty = no restriction (all allowed).
 	// The arch is optional: "linux" matches all arches.
 	Platforms []string `toml:"platforms"`
+	// Depends lists the recipes a meta-package (backend "meta") installs.
+	// A meta-package downloads nothing itself and is never recorded in the
+	// manifest: installing it installs, and records, each member instead.
+	Depends []string `toml:"depends"`
 	// Audit selects where "paq audit" looks up the tool's known
 	// vulnerabilities. Empty = derived from the backend when possible (see
 	// AuditTarget).
@@ -111,6 +115,10 @@ type Spec struct {
 	// OriginRegistry or OriginUser). Set at load time, not part of the TOML format.
 	Origin string `toml:"-"`
 }
+
+// IsMeta reports whether the spec is a meta-package: a named list of other
+// recipes (Depends) with nothing to download of its own.
+func (s Spec) IsMeta() bool { return s.Backend == "meta" }
 
 // Spec origins, in ascending precedence order.
 const (

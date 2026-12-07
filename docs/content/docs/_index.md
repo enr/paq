@@ -343,6 +343,9 @@ paq install --require-verify
 # Install several tools at once (up to 3 in parallel)
 paq install ripgrep bat delta
 
+# Install every member of a meta-package (each one recorded in the manifest)
+paq install modern-unix
+
 # Install all tools from the manifest
 paq install
 ```
@@ -1056,6 +1059,22 @@ sha256_asset = "gh_{{version}}_checksums.txt"
 
 [specs.gh.verify.github_attestation]
 ```
+
+### Meta-packages
+
+A meta-package is a recipe with nothing to download: it names other recipes,
+like a Debian metapackage. `paq install <meta>` installs each member and
+records the members, not the meta-package, in the manifest.
+
+```toml
+[specs.mytools]
+backend = "meta"
+depends = ["ripgrep", "bat", "fd"]
+```
+
+Members must be ordinary recipes (meta-packages don't nest). A meta-package
+takes no `@version` and no `--dest`, and can't be uninstalled as a whole:
+remove its members one by one. The registry ships `modern-unix` as an example.
 
 ### musl-based systems (Alpine)
 

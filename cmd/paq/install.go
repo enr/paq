@@ -70,6 +70,11 @@ func runInstall(cmd *cobra.Command, args []string) error {
 
 	ctx := cmd.Context()
 
+	args, err = expandMetaArgs(cfg, args)
+	if err != nil {
+		return err
+	}
+
 	if flagInstallDest != "" && len(args) != 1 {
 		return usageError{"--dest needs exactly one app"}
 	}
@@ -284,6 +289,55 @@ func runParallel(ctx context.Context, names []string, verb string, action func(c
 	}
 	ui.OK("%d %s", done, verb)
 	return nil
+}
+
+// expandMetaArgs replaces each meta-package argument with its members,
+// dropping duplicates while keeping the order. A name already in the manifest
+// is never expanded. A meta-package takes no version and no --dest, and its
+// members must be ordinary recipes (no nesting).
+func expandMetaArgs(cfg *config.Config, args []string) ([]string, error) {
+	var out []string
+	seen := make(map[string]bool)
+	add := func(arg string) {
+		if !seen[arg] {
+			seen[arg] = true
+			out = append(out, arg)
+		}
+	}
+	for _, arg := range args {
+		name, ver, err := parseInstallArg(arg)
+		if err != nil {
+			return nil, err
+		}
+		spec, isSpec := cfg.Specs[name]
+		if _, isApp := cfg.Apps[name]; isApp || !isSpec || !spec.IsMeta() {
+			add(arg)
+			continue
+		}
+		if ver != "" {
+			return nil, fmt.Errorf("%s is a meta-package: it has no version", name)
+		}
+		if flagInstallDest != "" {
+			return nil, usageError{fmt.Sprintf("--dest can't be used with meta-package %s", name)}
+		}
+		if len(spec.Depends) == 0 {
+			return nil, fmt.Errorf("meta-package %s lists no recipes in depends", name)
+		}
+		for _, member := range spec.Depends {
+			m, ok := cfg.Specs[member]
+			if !ok {
+				return nil, fmt.Errorf("meta-package %s depends on %q, which is not a known registry spec", name, member)
+			}
+			if m.IsMeta() {
+				return nil, fmt.Errorf("meta-package %s depends on meta-package %q: nesting is not supported", name, member)
+			}
+			add(member)
+		}
+		if !ui.Global.JSON {
+			ui.Step("%s: installing %s", name, strings.Join(spec.Depends, ", "))
+		}
+	}
+	return out, nil
 }
 
 // parseInstallArg splits an install argument, "name" or "name@version".

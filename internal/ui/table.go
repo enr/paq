@@ -652,6 +652,7 @@ func PrintSpecDetail(name string, spec config.Spec) error {
 	render("Backend", spec.Backend)
 	render("Repo", spec.Repo)
 	render("Package", spec.Package)
+	render("Depends", strings.Join(spec.Depends, ", "))
 	render("Default version", spec.DefaultVersion)
 	render("Source", spec.Source)
 	render("Asset", spec.Asset)

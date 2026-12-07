@@ -51,6 +51,12 @@ func runImport(cmd *cobra.Command, args []string) error {
 	if !ok {
 		return hintError{msg: fmt.Sprintf("spec %q not found in registry", defName), hint: specNotFoundHint(cfg.Specs, defName)}
 	}
+	if spec.IsMeta() {
+		return hintError{
+			msg:  fmt.Sprintf("%s is a meta-package and can't be a manifest entry", defName),
+			hint: fmt.Sprintf("install its members with `paq install %s`", defName),
+		}
+	}
 
 	key := defName
 	if flagImportAs != "" {
