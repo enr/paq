@@ -105,8 +105,8 @@ func serveBySuffix(t *testing.T, routes ...route) *httptest.Server {
 // serveGitHubRelease starts a fake GitHub API and download host for one
 // release: /releases/latest names tag (404 when tag is "", for tests that
 // must not resolve "latest"), /releases/tags/... lists assets (in order) with
-// download URLs on the same server, and /download/<name> serves each asset's
-// body. Use it with redirectTransport. The server is closed when
+// download URLs on the same server, and any path ending in /<name> serves
+// each asset's body. Use it with redirectTransport. The server is closed when
 // the test ends.
 func serveGitHubRelease(t *testing.T, tag string, assets ...route) *httptest.Server {
 	t.Helper()
@@ -122,7 +122,9 @@ func serveGitHubRelease(t *testing.T, tag string, assets ...route) *httptest.Ser
 			json.NewEncoder(w).Encode(map[string]any{"assets": list})
 		default:
 			for _, a := range assets {
-				if r.URL.Path == "/download/"+a.suffix {
+				// Listed URL, or the public one paq builds without a token
+				// (/<owner>/<repo>/releases/download/<tag>/<name>).
+				if strings.HasSuffix(r.URL.Path, "/"+a.suffix) {
 					w.Write(a.body)
 					return
 				}
