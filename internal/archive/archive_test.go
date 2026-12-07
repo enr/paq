@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -344,6 +346,57 @@ func TestExtractZipPathTraversalRejected(t *testing.T) {
 
 	if _, statErr := os.Stat(filepath.Join(parent, "evil.txt")); !os.IsNotExist(statErr) {
 		t.Error("path traversal entry escaped the destination directory")
+	}
+}
+
+// TestSecurePath covers every branch of the lexical containment check on its
+// own: the extraction tests above only reach the "../" prefix branch, and
+// os.Root would mask a broken branch there by refusing the write anyway.
+func TestSecurePath(t *testing.T) {
+	type testCase struct {
+		in      string
+		want    string // expected cleaned path, slash-separated; unused when rejected
+		wantErr bool
+	}
+	cases := []testCase{
+		{in: "a/b", want: "a/b"},
+		{in: "./a", want: "a"},
+		{in: "a/../b", want: "b"},
+		{in: "a/./b/", want: "a/b"},
+		{in: "..a/b", want: "..a/b"}, // a name starting with "..", not a parent reference
+		{in: "..", wantErr: true},
+		{in: "../x", wantErr: true},
+		{in: "a/../../x", wantErr: true},
+		{in: "a/b/../../..", wantErr: true},
+	}
+	if runtime.GOOS == "windows" {
+		cases = append(cases,
+			testCase{in: `C:\Windows\evil.exe`, wantErr: true},
+			testCase{in: `\\host\share\evil.exe`, wantErr: true},
+		)
+	} else {
+		cases = append(cases, testCase{in: "/etc/passwd", wantErr: true})
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.in, func(t *testing.T) {
+			got, err := securePath(tc.in)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("securePath(%q) = %q, want an error", tc.in, got)
+				}
+				if want := fmt.Sprintf("illegal path %q", tc.in); !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %v, want it to contain %s", err, want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("securePath(%q) failed: %v", tc.in, err)
+			}
+			if want := filepath.FromSlash(tc.want); got != want {
+				t.Errorf("securePath(%q) = %q, want %q", tc.in, got, want)
+			}
+		})
 	}
 }
 

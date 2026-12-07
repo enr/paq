@@ -2,8 +2,10 @@ package httpretry
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -205,10 +207,73 @@ func TestDoStopsWhenRetryAfterIsTooLong(t *testing.T) {
 	}
 }
 
-func TestDelayForHonorsRetryAfter(t *testing.T) {
-	resp := &http.Response{Header: http.Header{"Retry-After": []string{"2"}}}
-	delay, ok := delayFor(1, resp)
-	if !ok || delay != 2*time.Second {
-		t.Errorf("delayFor = (%v, %v), want (2s, true)", delay, ok)
+func TestRetryableClassifiesOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		err    error
+		want   bool
+	}{
+		{"transport error", 0, errors.New("connection reset"), true},
+		{"429 rate limit", http.StatusTooManyRequests, nil, true},
+		{"500 first server error", http.StatusInternalServerError, nil, true},
+		{"503", http.StatusServiceUnavailable, nil, true},
+		{"499 last client error", 499, nil, false},
+		{"404", http.StatusNotFound, nil, false},
+		{"200", http.StatusOK, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var resp *http.Response
+			if tc.err == nil {
+				resp = &http.Response{StatusCode: tc.status}
+			}
+			if got := retryable(resp, tc.err); got != tc.want {
+				t.Errorf("retryable(%d, %v) = %v, want %v", tc.status, tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDelayFor(t *testing.T) {
+	prev := BaseDelay
+	BaseDelay = 100 * time.Millisecond
+	t.Cleanup(func() { BaseDelay = prev })
+
+	maxSecs := strconv.Itoa(int(maxRetryAfter / time.Second))
+	overMaxSecs := strconv.Itoa(int(maxRetryAfter/time.Second) + 1)
+
+	for _, tc := range []struct {
+		name       string
+		attempt    int
+		retryAfter string // "" means no header; a nil response is used when noResp
+		noResp     bool
+		wantDelay  time.Duration
+		wantOK     bool
+	}{
+		{name: "first retry uses the base delay", attempt: 1, wantDelay: 100 * time.Millisecond, wantOK: true},
+		{name: "second retry doubles it", attempt: 2, wantDelay: 200 * time.Millisecond, wantOK: true},
+		{name: "third retry doubles again", attempt: 3, wantDelay: 400 * time.Millisecond, wantOK: true},
+		{name: "transport error backs off too", attempt: 2, noResp: true, wantDelay: 200 * time.Millisecond, wantOK: true},
+		{name: "Retry-After wins over backoff", attempt: 3, retryAfter: "2", wantDelay: 2 * time.Second, wantOK: true},
+		{name: "Retry-After zero", attempt: 1, retryAfter: "0", wantDelay: 0, wantOK: true},
+		{name: "Retry-After exactly the maximum", attempt: 1, retryAfter: maxSecs, wantDelay: maxRetryAfter, wantOK: true},
+		{name: "Retry-After above the maximum stops", attempt: 1, retryAfter: overMaxSecs, wantOK: false},
+		{name: "negative Retry-After stops", attempt: 1, retryAfter: "-1", wantOK: false},
+		{name: "non-numeric Retry-After stops", attempt: 1, retryAfter: "soon", wantOK: false},
+		{name: "HTTP-date Retry-After stops", attempt: 1, retryAfter: "Wed, 21 Oct 2015 07:28:00 GMT", wantOK: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var resp *http.Response
+			if !tc.noResp {
+				resp = &http.Response{Header: http.Header{}}
+				if tc.retryAfter != "" {
+					resp.Header.Set("Retry-After", tc.retryAfter)
+				}
+			}
+			delay, ok := delayFor(tc.attempt, resp)
+			if ok != tc.wantOK || (tc.wantOK && delay != tc.wantDelay) {
+				t.Errorf("delayFor(%d, Retry-After %q) = (%v, %v), want (%v, %v)", tc.attempt, tc.retryAfter, delay, ok, tc.wantDelay, tc.wantOK)
+			}
+		})
 	}
 }
