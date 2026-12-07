@@ -8,6 +8,10 @@ on:
       - '**'
   pull_request:
   workflow_dispatch:
+  schedule:
+    # Nightly, so the networked e2e suite catches regressions on the default
+    # branch without waiting for someone to trigger it by hand.
+    - cron: '17 3 * * *'
 
 jobs:
   test:
@@ -22,6 +26,18 @@ jobs:
         run: ./.sdlc/test
       - name: Vet
         run: go vet ./...
+      - name: Fuzz (short)
+        # The seed corpora already run as part of the tests above; this gives
+        # each fuzz target a short burst of new inputs on every push.
+        run: |
+          for target in \
+            ./internal/archive:FuzzSecurePath \
+            ./internal/version:FuzzCompare \
+            ./internal/verify:FuzzParseSHA256File \
+            ./internal/verify:FuzzParseSHA512File \
+            ./internal/jsonpath:FuzzSelect; do
+            go test "${target%%:*}" -run '^$' -fuzz "^${target##*:}\$" -fuzztime 10s
+          done
 
   cross-build:
     name: Cross-build
@@ -40,15 +56,23 @@ jobs:
           path: dist/
 
   e2e:
-    name: E2E (manual/gated)
+    name: E2E (nightly/manual)
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: sigstore/cosign-installer@v3
       - name: E2E tests
         run: ./.sdlc/e2e
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Real cosign verification
+        # These tests skip unless the variables point at a cosign binary.
+        run: go test ./internal/verify -run 'TestCheckCosignBundleRealGoreleaser|TestCheckGitHubAttestationsRealGH' -v
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PAQ_E2E_COSIGN: cosign
+          PAQ_E2E_ATTESTATION: cosign
