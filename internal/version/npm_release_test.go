@@ -15,7 +15,7 @@ import (
 // dist-tag. "/tool/latest" serves the dist-tag's manifest.
 func npmPackumentServer(t *testing.T, latest string, published map[string]time.Duration) *http.Client {
 	t.Helper()
-	now := time.Now()
+	now := now() // the package clock, so pinClock also pins the publish times
 	versions := map[string]any{}
 	times := map[string]any{"created": now.Add(-1000 * time.Hour).Format(time.RFC3339), "modified": now.Format(time.RFC3339)}
 	for v, ago := range published {
@@ -97,5 +97,35 @@ func TestNpmReleaseProviderNoneEligible(t *testing.T) {
 	p := NpmReleaseProvider{Package: "tool", MinimumAge: 24 * time.Hour, HTTPClient: client}
 	if _, _, err := p.Resolve(context.Background()); err == nil || !strings.Contains(err.Error(), "minimum_release_age") {
 		t.Errorf("err = %v, want a minimum_release_age error", err)
+	}
+}
+
+// TestNpmReleaseProviderMinimumAgeCutoffIsInclusive pins the clock to verify
+// the exact boundary: a "latest" published exactly MinimumAge ago is used, one
+// published a second later falls back to the previous version.
+func TestNpmReleaseProviderMinimumAgeCutoffIsInclusive(t *testing.T) {
+	fixed := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
+	pinClock(t, fixed)
+
+	for _, tc := range []struct {
+		name        string
+		latestAge   time.Duration
+		wantVersion string
+		wantPending bool
+	}{
+		{"exactly the minimum age", 24 * time.Hour, "2.0.0", false},
+		{"one second short", 24*time.Hour - time.Second, "1.0.0", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := npmPackumentServer(t, "2.0.0", map[string]time.Duration{"1.0.0": 100 * time.Hour, "2.0.0": tc.latestAge})
+			p := NpmReleaseProvider{Package: "tool", MinimumAge: 24 * time.Hour, HTTPClient: client}
+			ver, _, pending, err := p.ResolveWithPending(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ver != tc.wantVersion || (pending != nil) != tc.wantPending {
+				t.Errorf("got %q (pending %+v), want %q (pending: %v)", ver, pending, tc.wantVersion, tc.wantPending)
+			}
+		})
 	}
 }

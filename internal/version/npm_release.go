@@ -83,7 +83,7 @@ func (p NpmReleaseProvider) ResolveWithPending(ctx context.Context) (string, str
 	if latest == "" {
 		return "", "", nil, fmt.Errorf("npm package %s has no latest dist-tag", p.Package)
 	}
-	cutoff := time.Now().Add(-p.MinimumAge)
+	cutoff := now().Add(-p.MinimumAge)
 	published, ok := doc.published(latest)
 	if !ok {
 		return "", "", nil, fmt.Errorf("npm package %s: no publish time for %s", p.Package, latest)

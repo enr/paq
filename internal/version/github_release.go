@@ -87,7 +87,7 @@ func (p GitHubReleaseProvider) resolveLatest(ctx context.Context, client *http.C
 // (i.e. newest) one that qualifies, along with the newest release skipped
 // for its age only.
 func (p GitHubReleaseProvider) resolveWithMinimumAge(ctx context.Context, client *http.Client) (string, string, *PendingRelease, error) {
-	cutoff := time.Now().Add(-p.MinimumAge)
+	cutoff := now().Add(-p.MinimumAge)
 	checked := 0
 	var pending *PendingRelease
 

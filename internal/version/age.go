@@ -12,6 +12,10 @@ import (
 // (minimum_release_age) configures one.
 const DefaultMinimumReleaseAge = 24 * time.Hour
 
+// now is the clock the minimum-release-age cutoff is computed from; tests
+// replace it to pin the cutoff exactly.
+var now = time.Now
+
 // ageRe matches a plain number followed by one of paq's release-age units.
 var ageRe = regexp.MustCompile(`^(\d+)(h|d|mo|y)$`)
 
