@@ -85,6 +85,11 @@ func TestCompare(t *testing.T) {
 		// Non-numeric fields count as 0 rather than erroring.
 		{"1.x.3", "1.0.3", 0},
 		{"", "0.0.0", 0},
+
+		// Fields at the int limits (Atoi clamps them) must not overflow
+		// the comparison: found by FuzzCompare.
+		{"0", "-10000000000000000000", +1},
+		{"99999999999999999999", "-1", +1},
 	}
 	for _, tc := range tests {
 		got := Compare(tc.a, tc.b)

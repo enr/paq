@@ -104,6 +104,21 @@ func TestParseSHA512FileMalformedBareHash(t *testing.T) {
 	}
 }
 
+// TestParseSHA512FileMalformedLine checks that a "<hash>  <name>" line whose
+// hash is not a sha512 digest is reported as a malformed checksum file,
+// instead of being passed on and surfacing later as an artifact mismatch.
+func TestParseSHA512FileMalformedLine(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "checksums.sha512")
+	if err := os.WriteFile(f, []byte("abc123  tool.zip\nnot-a-hash  other.zip\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := ParseSHA512File(f, "tool.zip")
+	if err == nil || !strings.Contains(err.Error(), "malformed checksum file") {
+		t.Errorf("err = %v, want a malformed checksum file error", err)
+	}
+}
+
 func TestParseSHA512FileNameNotFound(t *testing.T) {
 	content := fakeSHA512 + "  apache-maven-3.9.16-bin.zip\n"
 

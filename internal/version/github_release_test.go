@@ -40,11 +40,12 @@ func TestGitHubReleaseProvider(t *testing.T) {
 func TestGitHubReleaseProviderMinimumAge(t *testing.T) {
 	now := time.Now()
 	releases := []map[string]any{
-		{"tag_name": "v3.0.0", "published_at": now.Add(-1 * time.Hour), "draft": false, "prerelease": false},  // too new
-		{"tag_name": "v2.9.0", "published_at": now.Add(-2 * time.Hour), "draft": false, "prerelease": true},   // too new AND prerelease
-		{"tag_name": "v2.8.0", "published_at": now.Add(-48 * time.Hour), "draft": true, "prerelease": false},  // old but a draft
-		{"tag_name": "v2.7.0", "published_at": now.Add(-48 * time.Hour), "draft": false, "prerelease": false}, // first eligible
-		{"tag_name": "v2.6.0", "published_at": now.Add(-72 * time.Hour), "draft": false, "prerelease": false}, // also eligible, but older
+		{"tag_name": "v3.1.0", "published_at": now.Add(-30 * time.Minute), "draft": false, "prerelease": false}, // too new, the newest: pending
+		{"tag_name": "v3.0.0", "published_at": now.Add(-1 * time.Hour), "draft": false, "prerelease": false},    // too new, not the newest
+		{"tag_name": "v2.9.0", "published_at": now.Add(-48 * time.Hour), "draft": false, "prerelease": true},    // old enough but a prerelease
+		{"tag_name": "v2.8.0", "published_at": now.Add(-48 * time.Hour), "draft": true, "prerelease": false},    // old enough but a draft
+		{"tag_name": "v2.7.0", "published_at": now.Add(-48 * time.Hour), "draft": false, "prerelease": false},   // first eligible
+		{"tag_name": "v2.6.0", "published_at": now.Add(-72 * time.Hour), "draft": false, "prerelease": false},   // also eligible, but older
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,14 +72,14 @@ func TestGitHubReleaseProviderMinimumAge(t *testing.T) {
 		t.Errorf("Resolve() = (%q, %q), want (2.7.0, v2.7.0)", ver, tag)
 	}
 
-	// The newest release skipped only for its age (not the prerelease) is
-	// reported as pending.
+	// The newest release skipped for its age is reported as pending, not a
+	// later (older) one also skipped for its age.
 	_, _, pending, err := p.ResolveWithPending(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pending == nil || pending.Version != "3.0.0" {
-		t.Fatalf("pending = %+v, want version 3.0.0", pending)
+	if pending == nil || pending.Version != "3.1.0" {
+		t.Fatalf("pending = %+v, want version 3.1.0", pending)
 	}
 	if want := pending.PublishedAt.Add(24 * time.Hour); !pending.EligibleAt.Equal(want) {
 		t.Errorf("pending.EligibleAt = %v, want %v", pending.EligibleAt, want)
@@ -142,6 +143,50 @@ func TestGitHubReleaseProviderMinimumAgeNoneEligible(t *testing.T) {
 	if _, _, err := p.Resolve(context.Background()); err == nil {
 		t.Error("expected an error when no release satisfies minimum_release_age, got nil")
 	}
+}
+
+// TestGitHubReleaseProviderMinimumAgeCutoffIsInclusive pins the clock to
+// verify the exact boundary: a release published exactly MinimumAge ago is
+// eligible, one published a second later is held back as pending.
+func TestGitHubReleaseProviderMinimumAgeCutoffIsInclusive(t *testing.T) {
+	fixed := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
+	pinClock(t, fixed)
+	releases := []map[string]any{
+		{"tag_name": "v2.0.0", "published_at": fixed.Add(-24*time.Hour + time.Second)}, // 1s short of the minimum age
+		{"tag_name": "v1.0.0", "published_at": fixed.Add(-24 * time.Hour)},             // exactly the minimum age
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") != "1" {
+			json.NewEncoder(w).Encode([]any{})
+			return
+		}
+		json.NewEncoder(w).Encode(releases)
+	}))
+	defer srv.Close()
+
+	client := &http.Client{Transport: &prefixRoundTripper{base: srv.URL, inner: http.DefaultTransport}}
+	p := GitHubReleaseProvider{Repo: "test/repo", MinimumAge: 24 * time.Hour, HTTPClient: client}
+	ver, _, pending, err := p.ResolveWithPending(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ver != "1.0.0" {
+		t.Errorf("version = %q, want 1.0.0 (published exactly 24h ago)", ver)
+	}
+	if pending == nil || pending.Version != "2.0.0" {
+		t.Fatalf("pending = %+v, want 2.0.0 (1s short of 24h)", pending)
+	}
+	if want := fixed.Add(time.Second); !pending.EligibleAt.Equal(want) {
+		t.Errorf("pending.EligibleAt = %v, want %v", pending.EligibleAt, want)
+	}
+}
+
+// pinClock makes the package clock return fixed for the rest of the test.
+func pinClock(t *testing.T, fixed time.Time) {
+	t.Helper()
+	prev := now
+	now = func() time.Time { return fixed }
+	t.Cleanup(func() { now = prev })
 }
 
 // prefixRoundTripper redirects every request to a test server.

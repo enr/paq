@@ -63,7 +63,11 @@ func ParseSHA512File(checksumPath string, fileName string) (string, error) {
 		}
 		name := strings.TrimPrefix(parts[1], "*")
 		if filepath.Base(name) == wantBase {
-			return strings.ToLower(parts[0]), nil
+			hash := strings.ToLower(parts[0])
+			if len(hash) != 128 || !isHex(hash) {
+				return "", fmt.Errorf("malformed checksum file %s", checksumPath)
+			}
+			return hash, nil
 		}
 	}
 

@@ -385,3 +385,55 @@ func TestSortedPackages(t *testing.T) {
 		t.Errorf("sortedPackages mutated its input: %v", in)
 	}
 }
+
+// TestPrintAuditTablePlain covers every VULNS cell form: no source, none
+// known, a short list, and a list truncated after maxAuditIDs.
+func TestPrintAuditTablePlain(t *testing.T) {
+	entries := []AuditEntry{
+		{Name: "unchecked", Version: "1.0.0", Checked: false},
+		{Name: "clean", Version: "2.0.0", Checked: true},
+		{Name: "few", Version: "3.0.0", Checked: true, Vulns: []string{"GHSA-a", "GHSA-b"}},
+		{Name: "many", Version: "4.0.0", Checked: true, Vulns: []string{"GHSA-1", "GHSA-2", "GHSA-3", "GHSA-4", "GHSA-5"}},
+	}
+	out, _ := withGlobal(t, Config{NoColor: true}, func() {
+		if err := PrintAuditTable(entries); err != nil {
+			t.Errorf("PrintAuditTable: %v", err)
+		}
+	})
+
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(lines) != 2+len(entries) {
+		t.Fatalf("got %d lines, want a header, a rule and %d rows:\n%s", len(lines), len(entries), out)
+	}
+	for i, want := range []string{
+		"? (no vulnerability source)",
+		"none known",
+		"2  GHSA-a, GHSA-b",
+		"5  GHSA-1, GHSA-2, GHSA-3 (+2 more)",
+	} {
+		row := lines[2+i]
+		if !strings.HasPrefix(row, entries[i].Name) || !strings.HasSuffix(row, want) {
+			t.Errorf("row %d = %q, want %s ... %q", i, row, entries[i].Name, want)
+		}
+	}
+	if strings.Contains(out, "GHSA-4") {
+		t.Errorf("table lists more than %d IDs per row:\n%s", maxAuditIDs, out)
+	}
+}
+
+// With --json every vulnerability ID is kept, untruncated.
+func TestPrintAuditTableJSONKeepsAllIDs(t *testing.T) {
+	entries := []AuditEntry{{Name: "many", Version: "4.0.0", Checked: true, Vulns: []string{"GHSA-1", "GHSA-2", "GHSA-3", "GHSA-4", "GHSA-5"}}}
+	out, _ := withGlobal(t, Config{JSON: true}, func() {
+		if err := PrintAuditTable(entries); err != nil {
+			t.Errorf("PrintAuditTable: %v", err)
+		}
+	})
+	var got []AuditEntry
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("output is not JSON: %v\n%s", err, out)
+	}
+	if len(got) != 1 || len(got[0].Vulns) != 5 {
+		t.Errorf("JSON = %+v, want the entry with all 5 IDs", got)
+	}
+}

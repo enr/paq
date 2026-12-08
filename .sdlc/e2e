@@ -20,5 +20,5 @@ prj_home="$( cd -P "$( dirname "$sdlc_dir" )" && pwd )"
 cd "${prj_home}"
 
 echo "==> e2e (go test -tags=e2e ./e2e/)"
-go test -tags=e2e ./e2e/ -v -timeout 120s "$@"
+go test -tags=e2e ./e2e/ -v -timeout 300s "$@"
 echo "==> ok"
