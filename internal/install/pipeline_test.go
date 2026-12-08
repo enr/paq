@@ -1695,6 +1695,25 @@ func TestPipelineUnknownSpecNamesIt(t *testing.T) {
 	}
 }
 
+// TestPipelineMetaSpecErrors verifies that a manifest app pointing at a
+// meta-package fails with an error telling the user to install it by name.
+func TestPipelineMetaSpecErrors(t *testing.T) {
+	isolateState(t)
+	cfg := &config.Config{
+		Specs: map[string]config.Spec{
+			"tools": {Backend: "meta", Depends: []string{"rg"}},
+		},
+		Apps: map[string]config.AppEntry{
+			"x": {Use: "tools", Version: "1.0.0", Dest: filepath.Join(t.TempDir(), "x")},
+		},
+	}
+
+	err := Run(context.Background(), cfg, "x", nil, nil)
+	if err == nil || !strings.Contains(err.Error(), `meta-package "tools"`) {
+		t.Fatalf("error = %v, want it to name the meta-package", err)
+	}
+}
+
 // TestPipelineUnknownBackendErrors verifies that a spec with a typo'd
 // `backend` (e.g. "gihub" instead of "github") fails with an error naming
 // the unknown value, rather than a confusing failure further down the

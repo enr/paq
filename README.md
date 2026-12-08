@@ -76,6 +76,7 @@ then run `paq install` to install everything it declares.
   `paq.toml` and keeps the tools, and their install state, under `.paq/`.
 - **Your own recipes** in the manifest, overriding the embedded ones, plus an
   external registry snapshot updated independently of the binary.
+- **Meta-packages**: `paq install modern-unix` installs a named set of tools.
 - **CI-friendly**: `--json` output, distinct exit codes, an opt-in download
   cache (`PAQ_DOWNLOAD_CACHE`), musl (Alpine) support.
 

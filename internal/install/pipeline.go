@@ -144,6 +144,9 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	if !found {
 		return fmt.Errorf("spec %q not found in registry", specName)
 	}
+	if spec.IsMeta() {
+		return fmt.Errorf("%s uses meta-package %q, which installs nothing itself: install it by name (paq install %s)", appName, specName, specName)
+	}
 	dbg("app=%q spec=%q backend=%q version=%q dest=%q", appName, specName, spec.Backend, app.Version, app.Dest)
 
 	// Reject a broken minisign configuration before any network access.

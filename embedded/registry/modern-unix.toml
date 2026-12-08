@@ -1,0 +1,4 @@
+# Meta-package: installs (and records in the manifest) each of its members.
+[modern-unix]
+backend = "meta"
+depends = ["bat", "delta", "fd", "ripgrep"]

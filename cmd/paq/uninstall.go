@@ -61,6 +61,9 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 	for _, arg := range args {
 		appTargets, err := resolveUninstallTargets(st, arg)
 		if err != nil {
+			if metaErr := metaUninstallError(st, arg); metaErr != nil {
+				return metaErr
+			}
 			return err
 		}
 		targets = append(targets, appTargets...)
@@ -123,6 +126,35 @@ func uninstallResults(targets []state.InstalledApp, status string) []ui.ActionRe
 		results[i] = ui.ActionResult{Name: rec.Name, Status: status, Version: rec.Version, Dest: rec.Dest}
 	}
 	return results
+}
+
+// metaUninstallError returns a hintError when arg names a meta-package, which
+// is never installed itself: its installed members are removed one by one.
+// Returns nil otherwise, including when the config can't be loaded.
+func metaUninstallError(st *state.State, arg string) error {
+	name, _ := parseAppRef(arg)
+	cfg, err := loadConfig()
+	if err != nil {
+		return nil
+	}
+	spec, ok := cfg.Specs[name]
+	if !ok || !spec.IsMeta() {
+		return nil
+	}
+	var installed []string
+	for _, m := range spec.Depends {
+		if len(st.ByName(m)) > 0 {
+			installed = append(installed, m)
+		}
+	}
+	hint := fmt.Sprintf("none of its members (%s) is installed", strings.Join(spec.Depends, ", "))
+	if len(installed) > 0 {
+		hint = fmt.Sprintf("remove its members one by one, e.g. `paq uninstall %s`", strings.Join(installed, " "))
+	}
+	return hintError{
+		msg:  fmt.Sprintf("%s is a meta-package: uninstalling it is not supported", name),
+		hint: hint,
+	}
 }
 
 // resolveUninstallTargets resolves a single "name" or "name@version" argument

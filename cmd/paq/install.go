@@ -70,6 +70,11 @@ func runInstall(cmd *cobra.Command, args []string) error {
 
 	ctx := cmd.Context()
 
+	args, err = expandMetaArgs(cfg, args)
+	if err != nil {
+		return err
+	}
+
 	if flagInstallDest != "" && len(args) != 1 {
 		return usageError{"--dest needs exactly one app"}
 	}
@@ -284,6 +289,79 @@ func runParallel(ctx context.Context, names []string, verb string, action func(c
 	}
 	ui.OK("%d %s", done, verb)
 	return nil
+}
+
+// expandMetaArgs replaces each meta-package argument with its members,
+// dropping duplicates while keeping the order. A name already in the manifest
+// is never expanded. A meta-package takes no version and no --dest, and its
+// members must be ordinary recipes (no nesting).
+func expandMetaArgs(cfg *config.Config, args []string) ([]string, error) {
+	var out []string
+	pos := make(map[string]int)       // app name -> index in out
+	fromMeta := make(map[string]bool) // names only added as a meta-package member
+	// addArg adds an explicit argument. It takes the place of the same app
+	// added as a member, so an explicit version wins over the member.
+	addArg := func(arg, name string) {
+		if i, ok := pos[name]; ok {
+			if fromMeta[name] {
+				out[i] = arg
+				delete(fromMeta, name)
+				return
+			}
+			if out[i] == arg {
+				return
+			}
+		}
+		pos[name] = len(out)
+		out = append(out, arg)
+	}
+	// addMember adds a meta-package member unless the app is already listed.
+	addMember := func(name string) bool {
+		if _, ok := pos[name]; ok {
+			return false
+		}
+		pos[name] = len(out)
+		fromMeta[name] = true
+		out = append(out, name)
+		return true
+	}
+	for _, arg := range args {
+		name, ver, err := parseInstallArg(arg)
+		if err != nil {
+			return nil, err
+		}
+		spec, isSpec := cfg.Specs[name]
+		if _, isApp := cfg.Apps[name]; isApp || !isSpec || !spec.IsMeta() {
+			addArg(arg, name)
+			continue
+		}
+		if ver != "" {
+			return nil, usageError{fmt.Sprintf("%s is a meta-package: it has no version", name)}
+		}
+		if flagInstallDest != "" {
+			return nil, usageError{fmt.Sprintf("--dest can't be used with meta-package %s", name)}
+		}
+		if len(spec.Depends) == 0 {
+			return nil, fmt.Errorf("meta-package %s lists no recipes in depends", name)
+		}
+		var added []string
+		for _, member := range spec.Depends {
+			m, ok := cfg.Specs[member]
+			if !ok {
+				return nil, fmt.Errorf("meta-package %s depends on %q, which is not a known registry spec", name, member)
+			}
+			if m.IsMeta() {
+				return nil, fmt.Errorf("meta-package %s depends on meta-package %q: nesting is not supported", name, member)
+			}
+			if addMember(member) {
+				added = append(added, member)
+			}
+		}
+		if !ui.Global.JSON && len(added) > 0 {
+			ui.Step("%s: installing %s", name, strings.Join(added, ", "))
+		}
+	}
+	return out, nil
 }
 
 // parseInstallArg splits an install argument, "name" or "name@version".
@@ -542,6 +620,9 @@ func loadConfigWithMeta() (*config.Config, *registry.Meta, error) {
 	cfg, err := config.Merge(specs, userCfg)
 	if err != nil {
 		return nil, nil, fmt.Errorf("merge config: %w", err)
+	}
+	for _, name := range config.AppsUsingMeta(cfg) {
+		ui.Warn("[apps.%s] uses a meta-package, which installs nothing itself: remove the entry and run `paq install <meta-package>` to record its members instead", name)
 	}
 
 	lock, err := config.LoadLock()
