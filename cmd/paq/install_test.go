@@ -399,18 +399,31 @@ func TestExpandMetaArgs(t *testing.T) {
 		Apps: map[string]config.AppEntry{"pinned": {Use: "tools"}},
 	}
 
-	got, err := expandMetaArgs(cfg, []string{"bat@1.0", "tools", "ripgrep", "pinned"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "bat@1.0,ripgrep,bat,pinned"; strings.Join(got, ",") != want {
-		t.Errorf("expandMetaArgs = %v, want %s", got, want)
+	// An app is listed once, by name, and an explicit version wins over a
+	// member whichever comes first.
+	for args, want := range map[string]string{
+		"bat@1.0 tools ripgrep pinned": "bat@1.0,ripgrep,pinned",
+		"tools bat@1.0":                "ripgrep,bat@1.0",
+		"tools tools ripgrep":          "ripgrep,bat",
+		"bat bat":                      "bat",
+	} {
+		got, err := expandMetaArgs(cfg, strings.Fields(args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("expandMetaArgs(%s) = %v, want %s", args, got, want)
+		}
 	}
 
 	for _, arg := range []string{"tools@1.0", "nested", "broken"} {
 		if _, err := expandMetaArgs(cfg, []string{arg}); err == nil {
 			t.Errorf("expandMetaArgs(%q): expected an error", arg)
 		}
+	}
+	var ue usageError
+	if _, err := expandMetaArgs(cfg, []string{"tools@1.0"}); !errors.As(err, &ue) {
+		t.Errorf("expandMetaArgs(tools@1.0): err = %#v, want a usageError", err)
 	}
 
 	withFlag(t, &flagInstallDest, "/opt/x")

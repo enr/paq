@@ -576,3 +576,21 @@ asset = "mytool-aarch64-musl.tar.gz"
 		}
 	}
 }
+
+func TestAppsUsingMeta(t *testing.T) {
+	cfg := &Config{
+		Specs: map[string]Spec{
+			"bat":   {Backend: "github"},
+			"tools": {Backend: "meta", Depends: []string{"bat"}},
+		},
+		Apps: map[string]AppEntry{
+			"bat":   {},
+			"tools": {},
+			"x":     {Use: "tools"},
+			"y":     {Use: "bat"},
+		},
+	}
+	if got := strings.Join(AppsUsingMeta(cfg), ","); got != "tools,x" {
+		t.Errorf("AppsUsingMeta = %s, want tools,x", got)
+	}
+}

@@ -152,15 +152,30 @@ func TestRunUninstallMultiAppFailsFastOnUnknownName(t *testing.T) {
 }
 
 // TestRunUninstallMetaPackageHints verifies that uninstalling a meta-package
-// (never installed itself) fails with a hint naming its members.
+// (never installed itself) fails with a hint naming its installed members.
 func TestRunUninstallMetaPackageHints(t *testing.T) {
 	withStateHome(t, t.TempDir())
 	withConfigHome(t, t.TempDir())
 
 	err := runUninstall(uninstallCmd, []string{"modern-unix"})
 	var he hintError
-	if !errors.As(err, &he) || !strings.Contains(he.msg, "meta-package") || !strings.Contains(he.hint, "paq uninstall bat") {
-		t.Fatalf("err = %#v, want a meta-package hintError", err)
+	if !errors.As(err, &he) || !strings.Contains(he.msg, "meta-package") || !strings.Contains(he.hint, "none of its members") {
+		t.Fatalf("err = %#v, want a meta-package hintError with no member installed", err)
+	}
+
+	st, err := state.Load()
+	if err != nil {
+		t.Fatalf("load state: %v", err)
+	}
+	st.Set(state.InstalledApp{Name: "bat", Version: "0.24.0", Kind: "file", Dest: filepath.Join(t.TempDir(), "bat")})
+	st.Set(state.InstalledApp{Name: "fd", Version: "10.2.0", Kind: "file", Dest: filepath.Join(t.TempDir(), "fd")})
+	if err := st.Save(); err != nil {
+		t.Fatalf("save state: %v", err)
+	}
+
+	err = runUninstall(uninstallCmd, []string{"modern-unix"})
+	if !errors.As(err, &he) || !strings.Contains(he.hint, "`paq uninstall bat fd`") {
+		t.Fatalf("err = %#v, want a hint naming only the installed members", err)
 	}
 }
 

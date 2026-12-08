@@ -351,6 +351,23 @@ func ShadowingWithoutBackend(registrySpecs map[string]Spec, user *Config) []stri
 	return names
 }
 
+// AppsUsingMeta returns, sorted, the manifest apps whose recipe is a
+// meta-package: such an entry can't be installed, upgraded or checked.
+func AppsUsingMeta(cfg *Config) []string {
+	var names []string
+	for name, app := range cfg.Apps {
+		specName := app.Use
+		if specName == "" {
+			specName = name
+		}
+		if spec, ok := cfg.Specs[specName]; ok && spec.IsMeta() {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
 // Merge combines the embedded registry with the user manifest.
 // Returns the complete, ready-to-use Config.
 func Merge(embeddedSpecs map[string]Spec, user *Config) (*Config, error) {
