@@ -1,6 +1,7 @@
 package version
 
 import (
+	"cmp"
 	"regexp"
 	"strconv"
 	"strings"
@@ -61,7 +62,9 @@ func field(fields []string, i int) string {
 func compareNumeric(a, b string) int {
 	ai, _ := strconv.Atoi(a)
 	bi, _ := strconv.Atoi(b)
-	return ai - bi
+	// cmp.Compare, not ai - bi: the subtraction overflows for fields near the
+	// int limits (Atoi clamps out-of-range numbers to them).
+	return cmp.Compare(ai, bi)
 }
 
 // Parse extracts major, minor, patch from an already-clean version (e.g. "14.1.1").
