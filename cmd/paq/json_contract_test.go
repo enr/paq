@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -83,7 +84,7 @@ func TestRunParallelPrintsResultsJSON(t *testing.T) {
 		{Name: "alpha", Status: "installed", Version: "1.0.0", Dest: "/bin/alpha"},
 		{Name: "zeta", Status: "failed", Error: "zeta broke", Hint: "fix zeta"},
 	}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("results = %+v, want %+v", got, want)
 	}
 }
@@ -123,7 +124,7 @@ func TestRunUninstallJSON(t *testing.T) {
 		t.Fatalf("stdout is not a JSON array: %v\n%s", err, out)
 	}
 	want := ui.ActionResult{Name: "rg", Status: "uninstalled", Version: "14.1.1", Dest: rgPath}
-	if len(got) != 1 || got[0] != want {
+	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 		t.Errorf("results = %+v, want [%+v]", got, want)
 	}
 }

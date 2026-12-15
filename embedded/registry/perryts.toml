@@ -10,3 +10,6 @@ backend = "npm"
 package = "@perryts/perry"
 archive = "tar.gz"
 strip_components = 1
+# The unpacked runtime libraries (hundreds of MB), shared by every installed
+# version. Checked on Linux; the location on macOS and Windows is unverified.
+external_dirs = ["~/.cache/perry"]

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/enr/paq/internal/state"
+	"github.com/enr/paq/internal/ui"
 )
 
 func TestConfirmYesNo(t *testing.T) {
@@ -291,5 +293,54 @@ func TestParseAppRef(t *testing.T) {
 		if name != tc.name || version != tc.version {
 			t.Errorf("parseAppRef(%q) = (%q, %q), want (%q, %q)", tc.ref, name, version, tc.name, tc.version)
 		}
+	}
+}
+
+// External dirs are reported, never removed, and only once no surviving
+// installation declares them; a dir that is not on disk is not reported.
+func TestRunUninstallReportsExternalDirs(t *testing.T) {
+	withStateHome(t, t.TempDir())
+	withFlag(t, &flagUninstallYes, true)
+	withFlag(t, &flagUninstallDryRun, false)
+
+	cache := filepath.Join(t.TempDir(), "cache")
+	if err := os.MkdirAll(cache, 0755); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing")
+	st, _ := state.Load()
+	for _, v := range []string{"1.0.0", "2.0.0"} {
+		dest := filepath.Join(t.TempDir(), "tool-"+v)
+		if err := os.MkdirAll(dest, 0755); err != nil {
+			t.Fatal(err)
+		}
+		st.Set(state.InstalledApp{Name: "tool", Version: v, Kind: "dir", Dest: dest, ExternalDirs: []string{cache, missing}})
+	}
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	uninstall := func(arg string) ui.ActionResult {
+		t.Helper()
+		var err error
+		out := withJSON(t, func() { err = runUninstall(uninstallCmd, []string{arg}) })
+		if err != nil {
+			t.Fatalf("uninstall %s: %v", arg, err)
+		}
+		var got []ui.ActionResult
+		if err := json.Unmarshal([]byte(out), &got); err != nil || len(got) != 1 {
+			t.Fatalf("unexpected output %q: %v", out, err)
+		}
+		return got[0]
+	}
+
+	if got := uninstall("tool@1.0.0"); len(got.ExternalDirs) != 0 {
+		t.Errorf("external dir still used by 2.0.0 reported as leftover: %v", got.ExternalDirs)
+	}
+	if got := uninstall("tool@2.0.0"); len(got.ExternalDirs) != 1 || got.ExternalDirs[0] != cache {
+		t.Errorf("ExternalDirs = %v, want [%s]", got.ExternalDirs, cache)
+	}
+	if _, err := os.Stat(cache); err != nil {
+		t.Errorf("external dir was removed: %v", err)
 	}
 }

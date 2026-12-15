@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,7 +73,9 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 
 	if flagUninstallDryRun {
 		printUninstallTargets("dry-run: would remove:", targets)
-		return printResults(uninstallResults(targets, "would_uninstall"))
+		results := uninstallResults(targets, "would_uninstall")
+		reportExternalDirs(st, targets, results)
+		return printResults(results)
 	}
 
 	// Ask for confirmation unless --yes was passed. A non-interactive session
@@ -101,7 +104,9 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 	// case where two records share a destination (e.g. two versions of a dir
 	// app left pointing at the same folder): removing one must not wipe the
 	// files the other still owns.
+	results := uninstallResults(targets, "uninstalled")
 	if err := state.Update(func(st *state.State) error {
+		reportExternalDirs(st, targets, results)
 		keep := survivingPaths(st, targets)
 		for _, rec := range targets {
 			ui.Step("Uninstalling %s %s from %s...", rec.Name, rec.Version, rec.Dest)
@@ -116,7 +121,70 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 	}
 
 	ui.OK("%s uninstalled", strings.Join(names, ", "))
-	return printResults(uninstallResults(targets, "uninstalled"))
+	for _, r := range results {
+		for _, d := range r.ExternalDirs {
+			ui.Warn("%s left data outside its install dir: %s (%s); paq does not remove it, delete it by hand if no longer needed", r.Name, d, dirSize(d))
+		}
+	}
+	return printResults(results)
+}
+
+// reportExternalDirs fills each result with the external dirs of its target
+// that are still on disk and that no surviving record declares too: a dir
+// another installed version still uses is not a leftover. In dry-run mode
+// it also prints them. results is parallel to targets.
+func reportExternalDirs(st *state.State, targets []state.InstalledApp, results []ui.ActionResult) {
+	doomed := make(map[string]bool, len(targets))
+	for _, t := range targets {
+		doomed[t.Name+"@"+t.Version] = true
+	}
+	inUse := make(map[string]bool)
+	for _, rec := range st.Packages {
+		if doomed[rec.Name+"@"+rec.Version] {
+			continue
+		}
+		for _, d := range rec.ExternalDirs {
+			inUse[filepath.Clean(d)] = true
+		}
+	}
+	for i, t := range targets {
+		for _, d := range t.ExternalDirs {
+			if inUse[filepath.Clean(d)] {
+				continue
+			}
+			if info, err := os.Stat(d); err != nil || !info.IsDir() {
+				continue
+			}
+			results[i].ExternalDirs = append(results[i].ExternalDirs, d)
+			if flagUninstallDryRun {
+				ui.Step("  %s left in place: %s (created by the tool, not removed by paq)", t.Name, d)
+			}
+		}
+	}
+}
+
+// dirSize returns the total size of the files under dir, human-readable.
+// Unreadable entries are skipped: the figure is only informational.
+func dirSize(dir string) string {
+	var total int64
+	filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			if info, err := d.Info(); err == nil {
+				total += info.Size()
+			}
+		}
+		return nil
+	})
+	const unit = 1024
+	if total < unit {
+		return fmt.Sprintf("%d B", total)
+	}
+	div, exp := int64(unit), 0
+	for n := total / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(total)/float64(div), "KMGTPE"[exp])
 }
 
 // uninstallResults builds the --json outcome of each removed state entry.

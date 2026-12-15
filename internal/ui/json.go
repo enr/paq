@@ -33,6 +33,9 @@ type ActionResult struct {
 	Status  string `json:"status"`
 	Version string `json:"version,omitempty"`
 	Dest    string `json:"dest,omitempty"`
+	// ExternalDirs lists, on uninstall, the directories the tool created
+	// outside dest that are still on disk: paq leaves them in place.
+	ExternalDirs []string `json:"external_dirs,omitempty"`
 	// Reason explains a skipped app.
 	Reason string `json:"reason,omitempty"`
 	Error  string `json:"error,omitempty"`
