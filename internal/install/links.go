@@ -22,7 +22,7 @@ func checkLinks(spec config.Spec) error {
 	}
 	for _, l := range spec.Links {
 		clean := filepath.Clean(filepath.FromSlash(l))
-		if filepath.IsAbs(clean) || clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		if filepath.IsAbs(clean) || filepath.VolumeName(clean) != "" || strings.HasPrefix(clean, string(filepath.Separator)) || clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("links entry %q must be a path inside the install directory", l)
 		}
 	}
