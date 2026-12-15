@@ -106,6 +106,14 @@ type Spec struct {
 	// OSV is the 0.5.0 spelling of audit = { source = "osv", ... }, still
 	// read when Audit is unset.
 	OSV OSVPackage `toml:"osv"`
+	// ExternalDirs lists the directories the tool creates on its own outside
+	// dest (e.g. a cache under ~/.cache). Each is a "~/"-prefixed path. paq
+	// never touches them: uninstall only reports those still on disk.
+	ExternalDirs []string `toml:"external_dirs"`
+	// Links lists executables of a directory install, as paths relative to
+	// dest (e.g. "bin/perry"), to symlink into the bin directory under their
+	// base name. Not supported on Windows yet.
+	Links []string `toml:"links"`
 	// OSOverrides contains per-OS field overrides (e.g. [jdk.darwin]).
 	OSOverrides map[string]PlatformOverride `toml:"-"`
 	// MuslOverride contains the field overrides for musl-based Linux systems

@@ -509,6 +509,10 @@ paq uninstall rg --dry-run    # show what would be removed
 | `--dry-run` | Show what would be removed without removing anything |
 | `-y`, `--yes` | Skip the confirmation prompt (required in non-interactive sessions and with `--json`) |
 
+Directories the tool created on its own outside its destination (a recipe's
+`external_dirs`, see [Directories created by the tool](#directories-created-by-the-tool))
+are left in place: uninstall reports those still on disk.
+
 ### exec
 
 Runs a command with the bin directories of installed tools first on `PATH`,
@@ -730,7 +734,8 @@ also when some of them fail (the exit code is then non-zero):
 `status` is one of `installed`, `already_installed`, `upgraded`, `up_to_date`,
 `skipped` (with a `reason`), `uninstalled`, `would_uninstall` (`--dry-run`) or
 `failed` (with `error` and, when paq has one, `hint`). `uninstall --json` never
-prompts: pass `--yes`.
+prompts: pass `--yes`. An uninstall entry may carry `external_dirs`: the
+directories the tool created outside `dest` that are still on disk.
 
 A command that fails before producing its result (an unknown command or flag,
 an app that is not in the registry, ...) prints an error document instead:
@@ -1128,6 +1133,41 @@ Installing on a platform outside the list fails up front with
 `"mytool" is not available for windows/amd64 (supported: linux, darwin/arm64)`,
 instead of downloading an asset that does not exist. `paq registry show` lists
 the supported platforms of a recipe that sets the field.
+
+### Linking executables of a directory install
+
+A directory install (no `extract`, no `binaries`) stays in its destination,
+e.g. `~/.local/opt/perryts`. `links` symlinks some of its executables, given
+as paths relative to the destination, into the bin directory
+(`~/.local/bin`, or `[defaults] bin`) under their base name:
+
+```toml
+[specs.mytool]
+links = ["bin/mytool"]
+```
+
+The tool still runs from its real location, so it finds the files installed
+next to it. paq replaces an existing link it created itself (e.g. for another
+version) but never a file or link it did not create: it warns and skips it.
+`paq uninstall` removes the links still pointing inside the removed
+destination. On Windows no links are created yet: paq warns, and the tool is
+reachable by adding its directory to `PATH` or with `paq exec`.
+
+### Directories created by the tool
+
+Some tools write outside their install destination on their own, e.g. Perry
+unpacks its runtime libraries into `~/.cache/perry` on first use. List those
+directories in `external_dirs`, as `~/`-prefixed paths inside the home
+directory (no placeholders):
+
+```toml
+[specs.mytool]
+external_dirs = ["~/.cache/mytool"]
+```
+
+paq never deletes them. `paq uninstall` (and `--dry-run`) reports those still on
+disk once no other installed version declares them, with their size, so you
+can remove them by hand.
 
 ### Custom template placeholders
 

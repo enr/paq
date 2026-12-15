@@ -31,7 +31,15 @@ type InstalledApp struct {
 	Kind    string `json:"kind"` // "file", "dir" or "binaries"
 	Dest    string `json:"dest"`
 	// Files lists the installed paths when Kind == "binaries" (dest is the bin dir).
-	Files       []string  `json:"files,omitempty"`
+	Files []string `json:"files,omitempty"`
+	// ExternalDirs are the directories, outside Dest, that the tool creates
+	// on its own (the recipe's external_dirs, with ~ expanded). paq does not
+	// own them: uninstall only reports those left on disk.
+	ExternalDirs []string `json:"external_dirs,omitempty"`
+	// Links are the symlinks into the bin directory created for a directory
+	// install (the recipe's links). Uninstall removes those still pointing
+	// inside Dest.
+	Links       []string  `json:"links,omitempty"`
 	Source      string    `json:"source"`
 	SHA256      string    `json:"sha256"`
 	InstalledAt time.Time `json:"installed_at"`

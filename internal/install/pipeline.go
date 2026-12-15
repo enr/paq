@@ -192,6 +192,14 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		return fmt.Errorf("spec %q: verify.sha256_json requires sha256_asset or sha256_url (the document to read the hash from)", specName)
 	}
 
+	externalDirs, err := resolveExternalDirs(spec.ExternalDirs)
+	if err != nil {
+		return fmt.Errorf("spec %q: %w", specName, err)
+	}
+	if err := checkLinks(spec); err != nil {
+		return fmt.Errorf("spec %q: %w", specName, err)
+	}
+
 	// Reject unsupported platforms immediately, before any network access.
 	// The check uses the raw canonical values (plat.OS/plat.Arch), not the
 	// tool's post-mapping ones.
@@ -702,7 +710,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	}
 
 	var kind string
-	var installedFiles []string
+	var installedFiles, links []string
 	switch {
 	case spec.Extract != "":
 		// Dest is a file.
@@ -763,6 +771,16 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err := InstallDir(artifactPath, spec.Archive, dest, archiveOpts); err != nil {
 			return fmt.Errorf("install dir: %w", err)
 		}
+		binDir, _ := config.DefaultDestRoots(cfg.Defaults)
+		if binDir, err = expandHome(binDir); err != nil {
+			return fmt.Errorf("resolve bin dir: %w", err)
+		}
+		if binDir, err = config.AbsDest(binDir); err != nil {
+			return fmt.Errorf("resolve bin dir: %w", err)
+		}
+		if links, err = createLinks(spec.Links, dest, binDir, warn); err != nil {
+			return err
+		}
 	}
 	// A binary whose dynamic loader is missing installs fine but cannot run
 	// (e.g. a glibc build on Alpine): say so now rather than at first use.
@@ -786,14 +804,16 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	// ls/which/uninstall/upgrade — not a state worth calling "Installed ✓".
 	if err := state.Update(func(st *state.State) error {
 		st.Record(state.InstalledApp{
-			Name:        appName,
-			Version:     ver,
-			Kind:        kind,
-			Dest:        dest,
-			Files:       installedFiles,
-			Source:      downloadURL,
-			SHA256:      artifactSHA256,
-			InstalledAt: time.Now().UTC(),
+			Name:         appName,
+			Version:      ver,
+			Kind:         kind,
+			Dest:         dest,
+			Files:        installedFiles,
+			ExternalDirs: externalDirs,
+			Links:        links,
+			Source:       downloadURL,
+			SHA256:       artifactSHA256,
+			InstalledAt:  time.Now().UTC(),
 		})
 		return nil
 	}); err != nil {
@@ -961,6 +981,26 @@ func destOwnedByPaq(st *state.State, dest string) bool {
 		}
 	}
 	return false
+}
+
+// resolveExternalDirs checks a recipe's external_dirs and expands their ~.
+// Each must name a directory strictly inside the home directory, written as
+// "~/...", so a recipe can't point the uninstall report at arbitrary paths.
+func resolveExternalDirs(dirs []string) ([]string, error) {
+	var out []string
+	for _, d := range dirs {
+		rel := strings.TrimPrefix(d, "~/")
+		clean := filepath.Clean(filepath.FromSlash(rel))
+		if rel == d || clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			return nil, fmt.Errorf("external_dirs entry %q must be a directory inside the home directory, written as ~/<path>", d)
+		}
+		abs, err := expandHome("~/" + filepath.ToSlash(clean))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, abs)
+	}
+	return out, nil
 }
 
 // expandHome expands a leading ~/ to the user's home directory. It fails
