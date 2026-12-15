@@ -280,6 +280,9 @@ func printUninstallTargets(header string, targets []state.InstalledApp) {
 				ui.Step("    %s", f)
 			}
 		}
+		for _, l := range rec.Links {
+			ui.Step("    %s (link)", l)
+		}
 	}
 }
 
@@ -330,6 +333,9 @@ func removeRecordFiles(rec state.InstalledApp, keep map[string]bool) error {
 		if keep[filepath.Clean(rec.Dest)] {
 			ui.Step("keeping %s (still used by another installed version)", rec.Dest)
 			return nil
+		}
+		if err := removeLinks(rec); err != nil {
+			return err
 		}
 		info, statErr := os.Stat(rec.Dest)
 		if statErr != nil {
@@ -393,4 +399,24 @@ func parseAppRef(ref string) (name, version string) {
 		return ref[:i], ref[i+1:]
 	}
 	return ref, ""
+}
+
+// removeLinks removes the bin-dir symlinks of a directory install that still
+// point inside its dest. A link re-pointed since (e.g. to a newer version
+// installed elsewhere) belongs to that installation and is left alone.
+func removeLinks(rec state.InstalledApp) error {
+	dest := filepath.Clean(rec.Dest)
+	for _, l := range rec.Links {
+		target, err := os.Readlink(l)
+		if err != nil {
+			continue // gone, or no longer a symlink
+		}
+		if rel, err := filepath.Rel(dest, filepath.Clean(target)); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if err := os.Remove(l); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove link %s: %w", l, err)
+		}
+	}
+	return nil
 }

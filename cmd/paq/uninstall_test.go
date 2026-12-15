@@ -344,3 +344,48 @@ func TestRunUninstallReportsExternalDirs(t *testing.T) {
 		t.Errorf("external dir was removed: %v", err)
 	}
 }
+
+// Uninstall removes the links pointing inside the removed dest, and leaves a
+// link since re-pointed to another installation.
+func TestRunUninstallRemovesLinks(t *testing.T) {
+	withStateHome(t, t.TempDir())
+	withFlag(t, &flagUninstallYes, true)
+	withFlag(t, &flagUninstallDryRun, false)
+	withFlag(t, &uninstallIsTTY, func() bool { return false })
+
+	binDir := t.TempDir()
+	other := filepath.Join(t.TempDir(), "other")
+	st, _ := state.Load()
+	var links []string
+	for _, v := range []string{"1.0.0", "2.0.0"} {
+		dest := filepath.Join(t.TempDir(), "tool-"+v)
+		if err := os.MkdirAll(dest, 0755); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(binDir, "tool-"+v)
+		target := filepath.Join(dest, "tool")
+		if v == "2.0.0" {
+			target = filepath.Join(other, "tool") // re-pointed since
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		links = append(links, link)
+		st.Set(state.InstalledApp{Name: "tool", Version: v, Kind: "dir", Dest: dest, Links: []string{link}})
+	}
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, arg := range []string{"tool@1.0.0", "tool@2.0.0"} {
+		if err := runUninstall(uninstallCmd, []string{arg}); err != nil {
+			t.Fatalf("uninstall %s: %v", arg, err)
+		}
+	}
+	if _, err := os.Lstat(links[0]); !os.IsNotExist(err) {
+		t.Errorf("link into the removed dest still there: %v", err)
+	}
+	if _, err := os.Lstat(links[1]); err != nil {
+		t.Errorf("re-pointed link was removed: %v", err)
+	}
+}

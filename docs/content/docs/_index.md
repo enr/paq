@@ -1134,6 +1134,25 @@ Installing on a platform outside the list fails up front with
 instead of downloading an asset that does not exist. `paq registry show` lists
 the supported platforms of a recipe that sets the field.
 
+### Linking executables of a directory install
+
+A directory install (no `extract`, no `binaries`) stays in its destination,
+e.g. `~/.local/opt/perryts`. `links` symlinks some of its executables, given
+as paths relative to the destination, into the bin directory
+(`~/.local/bin`, or `[defaults] bin`) under their base name:
+
+```toml
+[specs.mytool]
+links = ["bin/mytool"]
+```
+
+The tool still runs from its real location, so it finds the files installed
+next to it. paq replaces an existing link it created itself (e.g. for another
+version) but never a file or link it did not create: it warns and skips it.
+`paq uninstall` removes the links still pointing inside the removed
+destination. On Windows no links are created yet: paq warns, and the tool is
+reachable by adding its directory to `PATH` or with `paq exec`.
+
 ### Directories created by the tool
 
 Some tools write outside their install destination on their own, e.g. Perry
