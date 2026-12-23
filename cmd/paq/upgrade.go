@@ -181,10 +181,11 @@ func upgradeApp(ctx context.Context, cfg *config.Config, name string, hooks *ins
 		return fmt.Errorf("resolve latest version: %w", err)
 	}
 
-	// If the latest version is already installed, nothing to do.
+	// If the latest version, or a newer one (e.g. installed with --min-age), is
+	// already installed, nothing to do.
 	for _, rec := range installed {
-		if rec.Version == latest {
-			ok("already up to date (%s)", latest)
+		if rec.Version == latest || version.Compare(rec.Version, latest) > 0 {
+			ok("already up to date (%s)", rec.Version)
 			res.Status, res.Version, res.Dest = "up_to_date", rec.Version, rec.Dest
 			return nil
 		}

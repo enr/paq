@@ -100,6 +100,13 @@ func TestEvaluateOutdated(t *testing.T) {
 			pending:   pending,
 			wantIsOld: false,
 		},
+		{
+			name:      "installed version newer than latest",
+			appName:   "rg",
+			installed: []state.InstalledApp{{Name: "rg", Version: "14.10.0"}},
+			latest:    "14.9.0",
+			wantIsOld: false,
+		},
 	}
 
 	for _, tc := range cases {
