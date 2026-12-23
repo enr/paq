@@ -3,18 +3,20 @@ package main
 import (
 	"errors"
 	"strings"
+	"syscall"
 
 	"github.com/enr/paq/internal/verify"
 )
 
-// Exit codes returned by the CLI. 0 (success) and 2 (panic) are handled
-// elsewhere (Execute/main); the values below let scripts distinguish the
-// most common failure classes without parsing error text.
+// Exit codes returned by the CLI besides 0 (success): they let scripts
+// distinguish the most common failure classes without parsing error text. An
+// interrupted command exits with 128 + the signal instead, as in a shell.
 const (
 	exitError      = 1 // generic failure (network, missing config, ...)
 	exitUsage      = 2 // wrong CLI usage: unknown flag/command, bad argument count
 	exitVulnerable = 3 // paq audit found known vulnerabilities in installed tools
 	exitVerify     = 4 // checksum or signature verification failed
+	exitPanic      = 5 // bug in paq: main recovered from a panic
 )
 
 // usageError is a CLI misuse detected by paq itself rather than by cobra's
@@ -23,9 +25,21 @@ type usageError struct{ msg string }
 
 func (e usageError) Error() string { return e.msg }
 
+// interruptedError is the failure of a command stopped by a signal.
+type interruptedError struct {
+	err    error
+	signal syscall.Signal
+}
+
+func (e interruptedError) Error() string { return "interrupted" }
+func (e interruptedError) Unwrap() error { return e.err }
+
 // exitCodeName returns the stable name of an exit code, used as the "code" of
 // the --json error document.
 func exitCodeName(code int) string {
+	if code > 128 {
+		return "interrupted"
+	}
 	switch code {
 	case exitUsage:
 		return "usage"
@@ -49,6 +63,10 @@ func exitCodeFor(err error) int {
 	var child childExitError
 	if errors.As(err, &child) {
 		return child.code
+	}
+	var interrupted interruptedError
+	if errors.As(err, &interrupted) {
+		return 128 + int(interrupted.signal)
 	}
 	switch {
 	case isUsageError(err):

@@ -56,7 +56,7 @@ func applyMinAgeFlag(cfg *config.Config, value string) error {
 		return nil
 	}
 	if _, err := version.ParseAge(value); err != nil {
-		return fmt.Errorf("--min-age: %w", err)
+		return usageError{fmt.Sprintf("--min-age: %v", err)}
 	}
 	cfg.MinimumReleaseAgeOverride = value
 	return nil

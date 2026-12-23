@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -89,15 +91,23 @@ func Execute() {
 	// defers, releasing the state lock and removing temp files and half-written
 	// destinations. A second signal restores the default behaviour, so an
 	// operation that does not observe the cancellation can still be killed.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	var received atomic.Value // the signal that interrupted the command
 	go func() {
-		<-ctx.Done()
-		stop()
+		sig := <-signals
+		received.Store(sig)
+		signal.Stop(signals)
+		cancel()
 	}()
 
 	requireCompletionShell(rootCmd)
 	if err := rootCmd.ExecuteContext(ctx); err != nil {
+		if sig, ok := received.Load().(syscall.Signal); ok && !errors.As(err, new(childExitError)) {
+			err = interruptedError{err: err, signal: sig}
+		}
 		reportError(err)
 		os.Exit(exitCodeFor(err))
 	}
@@ -118,6 +128,9 @@ func init() {
 		&cobra.Group{ID: groupRegistry, Title: "Registry Commands:"},
 		&cobra.Group{ID: groupMaintenance, Title: "Maintenance Commands:"},
 	)
+	rootCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return usageError{err.Error()}
+	})
 	rootCmd.SetHelpCommandGroupID(groupMaintenance)
 	rootCmd.SetCompletionCommandGroupID(groupMaintenance)
 

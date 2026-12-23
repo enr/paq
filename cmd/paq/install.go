@@ -378,7 +378,7 @@ func expandMetaArgs(cfg *config.Config, args []string) ([]string, error) {
 // parseInstallArg splits an install argument, "name" or "name@version".
 func parseInstallArg(arg string) (name, version string, err error) {
 	if strings.HasSuffix(arg, "@") {
-		return "", "", fmt.Errorf("missing version after '@' in %q", arg)
+		return "", "", usageError{fmt.Sprintf("missing version after '@' in %q", arg)}
 	}
 	name, version = parseAppRef(arg)
 	return name, version, nil

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -57,6 +58,9 @@ func reportError(err error) {
 // messageAndHint returns the message to show for err and a suggestion on how
 // to fix it: a hintError's own, or one derived from the error.
 func messageAndHint(err error) (msg, hint string) {
+	if errors.As(err, new(interruptedError)) || errors.Is(err, context.Canceled) {
+		return err.Error(), ""
+	}
 	var he hintError
 	if errors.As(err, &he) {
 		hint = he.hint

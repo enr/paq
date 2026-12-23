@@ -3,9 +3,16 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/enr/paq/internal/install"
 	"github.com/enr/paq/internal/verify"
@@ -137,5 +144,63 @@ func TestExitCodeForWrappedError(t *testing.T) {
 	wrapped := hintError{msg: "install failed", hint: "retry"}
 	if got := exitCodeFor(wrapped); got != exitError {
 		t.Errorf("hintError should map to exitError by default, got %d", got)
+	}
+}
+
+func TestUsageErrorsExitWith2(t *testing.T) {
+	for _, args := range [][]string{
+		{"upgrade", "--min-age", "foo"},
+		{"outdated", "--min-age", "foo"},
+		{"install", "jq@"},
+		{"ls", "--json=foo"},
+		{"add", "jq", "--as", "a.b"},
+	} {
+		cmd := paqCommand(args...)
+		out, _ := cmd.CombinedOutput()
+		if got := cmd.ProcessState.ExitCode(); got != exitUsage || !strings.Contains(string(out), "--help") {
+			t.Errorf("paq %v: exit code %d, want %d and a hint to the help\n%s", args, got, exitUsage, out)
+		}
+	}
+}
+
+// An interrupted command exits as a shell would report it and doesn't suggest
+// --debug: nothing went wrong.
+func TestInterruptedCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no signals to send")
+	}
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		// The download hangs until the test ends.
+		reached, done := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			once.Do(func() { close(reached) })
+			<-done
+		}))
+		t.Cleanup(srv.Close)
+		t.Cleanup(func() { close(done) })
+		doctorEnv(t, fmt.Sprintf("[specs.tool]\nbackend = \"url\"\nsource = %q\nbinaries = [{ to = \"tool\" }]\ndefault_version = \"1\"\n", srv.URL+"/tool"))
+
+		cmd := paqCommand("install", "tool", "--json")
+		var stdout, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		watchdog := time.AfterFunc(20*time.Second, func() { cmd.Process.Kill() })
+		select {
+		case <-reached:
+		case <-time.After(20 * time.Second):
+		}
+		cmd.Process.Signal(sig)
+		cmd.Wait()
+		watchdog.Stop()
+
+		if got, want := cmd.ProcessState.ExitCode(), 128+int(sig); got != want {
+			t.Errorf("%v: exit code %d, want %d\n%s", sig, got, want, stderr.String())
+		}
+		if out := stdout.String() + stderr.String(); strings.Contains(out, "hint") {
+			t.Errorf("%v: an interruption needs no hint:\n%s", sig, out)
+		}
 	}
 }

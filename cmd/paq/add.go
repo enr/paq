@@ -65,7 +65,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 		key = flagAddAs
 	}
 	if !validAppKey(key) {
-		return fmt.Errorf("invalid app name %q: use only letters, digits, '-' or '_'", key)
+		return usageError{fmt.Sprintf("invalid app name %q: use only letters, digits, '-' or '_'", key)}
 	}
 
 	// Default version for the generated manifest entry:
