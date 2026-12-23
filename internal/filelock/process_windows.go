@@ -1,4 +1,4 @@
-package state
+package filelock
 
 import "syscall"
 

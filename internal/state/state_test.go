@@ -2,6 +2,7 @@ package state
 
 import (
 	"fmt"
+	"github.com/enr/paq/internal/filelock"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -169,10 +170,10 @@ func TestUpdateFailsWhenLockedByAnotherProcess(t *testing.T) {
 	dir := t.TempDir()
 	setStateHome(t, dir)
 
-	prevInterval, prevTimeout := lockRetryInterval, lockTimeout
-	lockRetryInterval = 5 * time.Millisecond
-	lockTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { lockRetryInterval, lockTimeout = prevInterval, prevTimeout })
+	prevInterval, prevTimeout := filelock.RetryInterval, filelock.Timeout
+	filelock.RetryInterval = 5 * time.Millisecond
+	filelock.Timeout = 50 * time.Millisecond
+	t.Cleanup(func() { filelock.RetryInterval, filelock.Timeout = prevInterval, prevTimeout })
 
 	path, err := StatePath()
 	if err != nil {

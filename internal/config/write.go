@@ -3,11 +3,11 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
 
+	"github.com/enr/paq/internal/filelock"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -26,7 +26,9 @@ func UserManifestPath() (string, error) {
 // fails and the manifest is left untouched.
 //
 // Writing is defensive: the resulting content is first validated with a TOML
-// parse and only then written to disk atomically (temp file + rename).
+// parse and only then written to disk atomically (temp file + rename), under
+// a file lock, like every edit of the manifest: concurrent paq processes would
+// otherwise overwrite each other's entries.
 // Returns the manifest's path.
 func WriteManifestEntry(key, block string, overwrite bool) (string, error) {
 	path, err := userConfigPath()
@@ -34,9 +36,11 @@ func WriteManifestEntry(key, block string, overwrite bool) (string, error) {
 		return "", err
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return "", fmt.Errorf("create config dir: %w", err)
+	unlock, err := filelock.Lock(path)
+	if err != nil {
+		return "", err
 	}
+	defer unlock()
 
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
@@ -79,6 +83,11 @@ func SetManifestAppVersion(key, version string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	unlock, err := filelock.Lock(path)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	existing, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("read manifest %s: %w", path, err)
@@ -154,6 +163,11 @@ func RemoveManifestEntry(key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	unlock, err := filelock.Lock(path)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	existing, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("read manifest %s: %w", path, err)

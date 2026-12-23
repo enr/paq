@@ -9,15 +9,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
-	"strings"
-	"sync"
 	"time"
-)
 
-// mu serializes load-modify-save sequences so that concurrent goroutines
-// (e.g. parallel install) do not overwrite each other's state records.
-var mu sync.Mutex
+	"github.com/enr/paq/internal/filelock"
+)
 
 // schemaVersion is the current version of the state file format.
 const schemaVersion = 2
@@ -259,57 +254,19 @@ func (s *State) sort() {
 	})
 }
 
-// lockRetryInterval and lockTimeout control how long Update waits for another
-// process's lock to clear. Vars (not consts) so tests can shrink the timeout.
-var (
-	lockRetryInterval = 100 * time.Millisecond
-	lockTimeout       = 5 * time.Second
-)
-
-// Update runs fn inside a mutex (for goroutines of this process) and a
-// cross-process lock file (for concurrent paq invocations), preventing a
-// load-modify-save race from losing a record.
+// Update runs fn on the current state and saves the result, under a lock held
+// against both the goroutines of this process and concurrent paq invocations,
+// preventing a load-modify-save race from losing a record.
 func Update(fn func(*State) error) error {
-	mu.Lock()
-	defer mu.Unlock()
-	return lockedUpdate(fn)
-}
-
-// lockedUpdate acquires the cross-process lock file, then runs the
-// load-modify-save sequence. Callers must already hold mu.
-func lockedUpdate(fn func(*State) error) error {
 	path, err := StatePath()
 	if err != nil {
 		return err
 	}
-	lockPath := path + ".lock"
-
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0755); err != nil {
-		return fmt.Errorf("create state dir: %w", err)
+	unlock, err := filelock.Lock(path)
+	if err != nil {
+		return err
 	}
-
-	deadline := time.Now().Add(lockTimeout)
-	for {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
-		if err == nil {
-			fmt.Fprintf(f, "%d\n", os.Getpid())
-			f.Close()
-			break
-		}
-		if !os.IsExist(err) {
-			return fmt.Errorf("create lock file %s: %w", lockPath, err)
-		}
-		// The lock may have been left behind by a process killed before its
-		// cleanup could run: if its owner is gone, drop it and retry.
-		if removeStaleLock(lockPath) {
-			continue
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("state is locked by another paq process (remove %s if stale)", lockPath)
-		}
-		time.Sleep(lockRetryInterval)
-	}
-	defer os.Remove(lockPath)
+	defer unlock()
 
 	st, err := Load()
 	if err != nil {
@@ -319,25 +276,6 @@ func lockedUpdate(fn func(*State) error) error {
 		return err
 	}
 	return st.Save()
-}
-
-// removeStaleLock removes lockPath when the PID it contains belongs to a
-// process that no longer exists, and reports whether it did. A lock file that
-// cannot be read, holds no usable PID, or names a live process is left alone:
-// an unreadable owner is assumed alive, so the wait/timeout path still applies.
-func removeStaleLock(lockPath string) bool {
-	data, err := os.ReadFile(lockPath)
-	if err != nil {
-		return false
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil || pid <= 0 {
-		return false
-	}
-	if pid == os.Getpid() || processAlive(pid) {
-		return false
-	}
-	return os.Remove(lockPath) == nil
 }
 
 func emptyState() *State {
