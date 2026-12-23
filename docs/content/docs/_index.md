@@ -442,7 +442,8 @@ paq init --force   # overwrite an existing manifest
 
 Upgrades a tool — or every tool tracked in the manifest — pinned to `latest` to
 the most recent upstream release. Tools pinned to a fixed version are left
-untouched. Old versions are removed after a successful upgrade.
+untouched. The old version is removed after a successful upgrade; one installed
+somewhere else with `--dest`, side by side, is not touched.
 
 ```bash
 paq upgrade         # upgrade all latest-pinned tools

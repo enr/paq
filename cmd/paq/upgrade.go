@@ -21,7 +21,8 @@ var upgradeCmd = &cobra.Command{
 	Aliases: []string{"up", "u"},
 	Short:   "Upgrade installed tools to a newer version",
 	Long: "Upgrade a tool (or all tools tracked in the manifest) pinned to \"latest\" " +
-		"to the most recent upstream release. Tools pinned to a fixed version are left untouched.",
+		"to the most recent upstream release, replacing the old one. Tools pinned to a fixed version, " +
+		"and versions installed elsewhere with --dest, are left untouched.",
 	Example: `  paq upgrade         # upgrade every "latest"-pinned app in the manifest
   paq upgrade rg      # upgrade a single app
   paq upgrade rg bat  # upgrade multiple apps
@@ -197,6 +198,8 @@ func upgradeApp(ctx context.Context, cfg *config.Config, name string, hooks *ins
 		}
 	}
 
+	replaced := replacedByUpgrade(cfg, name, installed)
+
 	// Install the new version (the pipeline writes the new state record).
 	// IgnoreLock: upgrade's entire job is installing the latest version just
 	// resolved above; without it the pipeline would re-consult paq.lock.toml,
@@ -209,7 +212,7 @@ func upgradeApp(ctx context.Context, cfg *config.Config, name string, hooks *ins
 	hooks.OnResult = func(r install.Result) {
 		if r.Plan != nil {
 			res.Name, res.Status = name, "would_upgrade"
-			reportPlan(res, r, plannedRemovals(st, oldVersions(installed, latest), r.Plan), hooks)
+			reportPlan(res, r, plannedRemovals(st, oldVersions(replaced, latest), r.Plan), hooks)
 			return
 		}
 		res.Status, res.Version, res.Dest = "upgraded", r.Version, r.Dest
@@ -222,8 +225,8 @@ func upgradeApp(ctx context.Context, cfg *config.Config, name string, hooks *ins
 		return nil
 	}
 
-	// Remove the old versions left in the state.
-	return cleanupOldVersions(name, latest, installed, ok)
+	// Remove the old versions the new one replaces.
+	return cleanupOldVersions(name, latest, replaced, ok)
 }
 
 // latestRequestFor builds the version.LatestRequest for a spec's "latest"
@@ -274,6 +277,19 @@ func resolveLatestVersion(ctx context.Context, cfg *config.Config, app config.Ap
 	}
 	latest, _, err = provider.Resolve(ctx)
 	return latest, nil, err
+}
+
+// replacedByUpgrade returns the installed records an upgrade of name takes the
+// place of: those at the destination its manifest entry gives their version. A
+// version installed elsewhere, side by side with --dest, is left alone.
+func replacedByUpgrade(cfg *config.Config, name string, installed []state.InstalledApp) []state.InstalledApp {
+	var replaced []state.InstalledApp
+	for _, rec := range installed {
+		if dest, err := install.ManifestDest(cfg, name, rec.Version); err == nil && filepath.Clean(rec.Dest) == dest {
+			replaced = append(replaced, rec)
+		}
+	}
+	return replaced
 }
 
 // oldVersions returns the records of versions other than keepVersion: those

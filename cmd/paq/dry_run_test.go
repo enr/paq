@@ -67,22 +67,27 @@ func TestUpgradeDryRunMatchesUpgrade(t *testing.T) {
 
 	doctorEnv(t, "")
 	withFlag(t, &flagUpgradeDryRun, true)
-	shared, side := t.TempDir(), filepath.Join(t.TempDir(), "old")
+	root := t.TempDir()
+	dest := func(ver string) string { return filepath.Join(root, "tool-"+ver) }
+	side := filepath.Join(t.TempDir(), "old") // installed with --dest
 	cfg := &config.Config{
-		Apps: map[string]config.AppEntry{"tool": {Use: "tool", Version: "latest", Dest: shared}},
+		Apps: map[string]config.AppEntry{"tool": {Use: "tool", Version: "latest", Dest: filepath.Join(root, "tool-{{version}}")}},
 		Specs: map[string]config.Spec{"tool": {
 			Backend: "url", Source: srv.URL + "/tool-{{version}}", Binaries: []config.Binary{{To: "tool"}},
 			LatestStrategy: "json", LatestURL: srv.URL + "/latest.json", LatestJSON: "version",
 		}},
 	}
-	current := filepath.Join(shared, "tool")
+	current := filepath.Join(dest("1.0.0"), "tool")
+	if err := os.Mkdir(dest("1.0.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, p := range []string{current, side} {
 		if err := os.WriteFile(p, []byte("old"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := state.Update(func(st *state.State) error {
-		st.Set(state.InstalledApp{Name: "tool", Version: "1.0.0", Kind: "binaries", Dest: shared, Files: []string{current}})
+		st.Set(state.InstalledApp{Name: "tool", Version: "1.0.0", Kind: "binaries", Dest: dest("1.0.0"), Files: []string{current}})
 		st.Set(state.InstalledApp{Name: "tool", Version: "0.9.0", Kind: "file", Dest: side})
 		return nil
 	}); err != nil {
@@ -93,7 +98,7 @@ func TestUpgradeDryRunMatchesUpgrade(t *testing.T) {
 	if err := upgradeApp(context.Background(), cfg, "tool", &install.Hooks{}, nil, &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.Status != "would_upgrade" || res.Version != "2.0.0" || !slices.Equal(res.Replace, []string{current}) || !slices.Equal(res.Remove, []string{side}) {
+	if res.Status != "would_upgrade" || res.Version != "2.0.0" || len(res.Replace) != 0 || !slices.Equal(res.Remove, []string{current}) {
 		t.Errorf("result = %+v", res)
 	}
 	for _, p := range []string{current, side} {
@@ -109,10 +114,18 @@ func TestUpgradeDryRunMatchesUpgrade(t *testing.T) {
 	if err := upgradeApp(context.Background(), cfg, "tool", &install.Hooks{}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(current); string(data) != "new" {
-		t.Errorf("%s = %q after the upgrade", current, data)
+	if data, _ := os.ReadFile(filepath.Join(dest("2.0.0"), "tool")); string(data) != "new" {
+		t.Errorf("2.0.0 not installed: %q", data)
 	}
-	if _, err := os.Stat(side); !os.IsNotExist(err) {
-		t.Errorf("%s still there: %v", side, err)
+	if _, err := os.Stat(current); !os.IsNotExist(err) {
+		t.Errorf("%s still there: %v", current, err)
+	}
+	// BUG-01: the version installed side by side is not the upgrade's to delete.
+	if data, _ := os.ReadFile(side); string(data) != "old" {
+		t.Errorf("the upgrade deleted the side-by-side version %s", side)
+	}
+	st, _ := state.Load()
+	if _, ok := st.Get("tool", "0.9.0"); !ok || len(st.ByName("tool")) != 2 {
+		t.Errorf("state after the upgrade = %+v, want 0.9.0 and 2.0.0", st.ByName("tool"))
 	}
 }

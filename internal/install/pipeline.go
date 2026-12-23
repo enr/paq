@@ -350,21 +350,9 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 
 	// 5. Resolve dest. If the app doesn't specify one, derive the default from
 	// the spec and the user-configured base directories ([defaults]).
-	destTemplate := app.Dest
-	if destTemplate == "" {
-		destTemplate = config.DefaultDest(spec, appName, cfg.Defaults)
-	}
-	dest, err := template.Resolve(destTemplate, vars)
+	dest, err := resolveDest(cfg, app, spec, appName, vars)
 	if err != nil {
-		return fmt.Errorf("resolve dest: %w", err)
-	}
-	dest, err = expandHome(dest)
-	if err != nil {
-		return fmt.Errorf("resolve dest: %w", err)
-	}
-	dest, err = config.AbsDest(dest)
-	if err != nil {
-		return fmt.Errorf("resolve dest: %w", err)
+		return err
 	}
 
 	// 6. Resolve the artifact URL.
@@ -877,6 +865,47 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		hooks.OnResult(Result{Version: ver, Dest: dest})
 	}
 	return nil
+}
+
+// resolveDest returns the absolute destination of app for the version in vars.
+// spec is the platform-overridden recipe.
+func resolveDest(cfg *config.Config, app config.AppEntry, spec config.Spec, appName string, vars template.Vars) (string, error) {
+	destTemplate := app.Dest
+	if destTemplate == "" {
+		destTemplate = config.DefaultDest(spec, appName, cfg.Defaults)
+	}
+	dest, err := template.Resolve(destTemplate, vars)
+	if err != nil {
+		return "", fmt.Errorf("resolve dest: %w", err)
+	}
+	dest, err = expandHome(dest)
+	if err != nil {
+		return "", fmt.Errorf("resolve dest: %w", err)
+	}
+	dest, err = config.AbsDest(dest)
+	if err != nil {
+		return "", fmt.Errorf("resolve dest: %w", err)
+	}
+	return dest, nil
+}
+
+// ManifestDest returns where the manifest's entry for appName puts version
+// ver, so a caller can tell that installation from one made elsewhere with
+// --dest. A destination using {{version_build}} cannot be known from the
+// version alone, and resolves with an empty one.
+func ManifestDest(cfg *config.Config, appName, ver string) (string, error) {
+	app := cfg.Apps[appName]
+	specName := app.Use
+	if specName == "" {
+		specName = appName
+	}
+	spec, vars, err := ResolveVars(cfg, platform.Detect(), cfg.Specs[specName], app)
+	if err != nil {
+		return "", err
+	}
+	vars.Version = ver
+	vars.VersionMajor, vars.VersionMinor, vars.VersionPatch = version.Parse(ver)
+	return resolveDest(cfg, app, spec, appName, vars)
 }
 
 // resolveBinaries resolves the names of a multi-binary recipe: what to look
