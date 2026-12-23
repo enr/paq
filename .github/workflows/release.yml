@@ -96,3 +96,7 @@ jobs:
             artifacts/registry.tar.gz.sha256
             artifacts/registry.tar.gz.sha256.minisig
           generate_release_notes: true
+          # Let GitHub pick the latest release by date and version. The default
+          # marks whichever release is published last, so when two tags are
+          # pushed together the older one can win, and self-update follows it.
+          make_latest: legacy
