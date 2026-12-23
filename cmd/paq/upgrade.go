@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/enr/paq/internal/config"
 	"github.com/enr/paq/internal/download"
@@ -24,16 +25,21 @@ var upgradeCmd = &cobra.Command{
 	Example: `  paq upgrade         # upgrade every "latest"-pinned app in the manifest
   paq upgrade rg      # upgrade a single app
   paq upgrade rg bat  # upgrade multiple apps
+  paq upgrade --dry-run  # show what would change, old files removed included
   paq upgrade gip --min-age 0h  # take a release younger than minimum_release_age`,
 	Args:              cobra.ArbitraryArgs,
 	ValidArgsFunction: completeManifestApps,
 	RunE:              runUpgrade,
 }
 
-var flagUpgradeMinAge string
+var (
+	flagUpgradeMinAge string
+	flagUpgradeDryRun bool
+)
 
 func init() {
 	upgradeCmd.Flags().StringVar(&flagUpgradeMinAge, "min-age", "", minAgeFlagUsage)
+	upgradeCmd.Flags().BoolVar(&flagUpgradeDryRun, "dry-run", false, dryRunFlagUsage)
 	rootCmd.AddCommand(upgradeCmd)
 }
 
@@ -102,7 +108,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	return runParallel(ctx, names, "upgraded", func(ctx context.Context, name string, hooks *install.Hooks, res *ui.ActionResult) error {
+	return runParallel(ctx, names, batchVerb("upgraded", flagUpgradeDryRun), func(ctx context.Context, name string, hooks *install.Hooks, res *ui.ActionResult) error {
 		return upgradeApp(ctx, cfg, name, hooks, nil, res)
 	})
 }
@@ -199,11 +205,21 @@ func upgradeApp(ctx context.Context, cfg *config.Config, name string, hooks *ins
 		hooks = &install.Hooks{}
 	}
 	hooks.IgnoreLock = true
+	hooks.DryRun = flagUpgradeDryRun
 	hooks.OnResult = func(r install.Result) {
+		if r.Plan != nil {
+			res.Name, res.Status = name, "would_upgrade"
+			reportPlan(res, r, plannedRemovals(st, oldVersions(installed, latest), r.Plan), hooks)
+			return
+		}
 		res.Status, res.Version, res.Dest = "upgraded", r.Version, r.Dest
 	}
 	if err := install.Run(ctx, cfg, name, progress, hooks); err != nil {
 		return err
+	}
+
+	if hooks.DryRun {
+		return nil
 	}
 
 	// Remove the old versions left in the state.
@@ -260,18 +276,47 @@ func resolveLatestVersion(ctx context.Context, cfg *config.Config, app config.Ap
 	return latest, nil, err
 }
 
+// oldVersions returns the records of versions other than keepVersion: those
+// an upgrade to keepVersion removes.
+func oldVersions(installed []state.InstalledApp, keepVersion string) []state.InstalledApp {
+	var old []state.InstalledApp
+	for _, rec := range installed {
+		if rec.Version != keepVersion {
+			old = append(old, rec)
+		}
+	}
+	return old
+}
+
+// plannedRemovals returns the paths on disk cleanupOldVersions would delete
+// for the old records after an install following plan.
+func plannedRemovals(st *state.State, old []state.InstalledApp, plan *install.Plan) []string {
+	keep := survivingPaths(st, old)
+	for _, p := range append(plan.Paths, plan.Links...) {
+		keep[filepath.Clean(p)] = true
+	}
+	var remove []string
+	for _, rec := range old {
+		paths := rec.OwnedPaths()
+		if rec.Kind == "dir" && !keep[filepath.Clean(rec.Dest)] {
+			paths = append(paths, ownLinks(rec)...)
+		}
+		for _, p := range paths {
+			if _, err := os.Lstat(p); err == nil && !keep[filepath.Clean(p)] {
+				remove = append(remove, p)
+			}
+		}
+	}
+	return remove
+}
+
 // cleanupOldVersions removes the state entries (and their files) for versions
 // other than keepVersion after an upgrade. Paths still owned by a surviving
 // record (including the freshly installed keepVersion, e.g. when both versions
 // share a version-independent destination the pipeline overwrote in-place) are
 // left in place so the cleanup never wipes files the new install still needs.
 func cleanupOldVersions(name, keepVersion string, old []state.InstalledApp, ok func(string, ...any)) error {
-	var toRemove []state.InstalledApp
-	for _, rec := range old {
-		if rec.Version != keepVersion {
-			toRemove = append(toRemove, rec)
-		}
-	}
+	toRemove := oldVersions(old, keepVersion)
 
 	// Compute the paths still owned by records that survive this cleanup from
 	// the current state (which already includes the new keepVersion record).

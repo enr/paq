@@ -78,6 +78,7 @@ func installEnv(t *testing.T, srv *installServer, verified bool, names ...string
 	doctorEnv(t, b.String())
 	withFlag(t, &flagInstallForce, false)
 	withFlag(t, &flagInstallNoSave, false)
+	withFlag(t, &flagInstallDryRun, false)
 	withFlag(t, &flagInstallDest, "")
 	withFlag(t, &flagInstallRequireVerify, false)
 	t.Setenv("PAQ_REQUIRE_VERIFY", "")

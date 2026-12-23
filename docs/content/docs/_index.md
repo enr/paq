@@ -337,6 +337,9 @@ paq install ripgrep --force
 # Install to a specific destination (a template; --no-save keeps it out of the manifest)
 paq install terraform@1.9.8 --no-save --dest '/opt/paq/terraform-{{version}}/terraform'
 
+# Show what would be done, without doing it
+paq install ripgrep --dry-run
+
 # Refuse recipes with no checksum or signature
 paq install --require-verify
 
@@ -383,7 +386,15 @@ others: every app is attempted and the command reports the failures at the end.
 | `-f`, `--force` | Reinstall even if already installed |
 | `--no-save` | Install without recording the tool in the manifest (ephemeral) |
 | `--dest <path>` | Install destination for a single app (a template) |
+| `--dry-run` | Show what would be done, without doing it (see below) |
 | `--require-verify` | Fail instead of warning when a recipe has no checksum or signature (also `PAQ_REQUIRE_VERIFY=1`) |
+
+`--dry-run`, here and on `paq upgrade`, resolves the version and the download
+URL, then prints the paths that would be written or replaced, the checks the
+download would go through, the old files an upgrade would delete and the change
+to the manifest. It needs the network to resolve them, but downloads and writes
+nothing; it does not check that the checksum or signature files exist, nor that
+the download matches them.
 
 ### import
 
@@ -437,6 +448,7 @@ untouched. Old versions are removed after a successful upgrade.
 paq upgrade         # upgrade all latest-pinned tools
 paq upgrade rg      # upgrade a single app
 paq upgrade rg bat  # upgrade several apps
+paq upgrade --dry-run  # show what would change, old files removed included
 ```
 
 As with `install`, one failing app does not abort the rest of the batch.
@@ -740,10 +752,14 @@ also when some of them fail (the exit code is then non-zero):
 ```
 
 `status` is one of `installed`, `already_installed`, `upgraded`, `up_to_date`,
-`skipped` (with a `reason`), `uninstalled`, `would_uninstall` (`--dry-run`) or
-`failed` (with `error` and, when paq has one, `hint`). `uninstall --json` never
+`skipped` (with a `reason`), `uninstalled`, `would_install`, `would_upgrade` or
+`would_uninstall` (`--dry-run`), or `failed` (with `error` and, when paq has one, `hint`). `uninstall --json` never
 prompts: pass `--yes`. An uninstall entry may carry `external_dirs`: the
-directories the tool created outside `dest` that are still on disk.
+directories the tool created outside `dest` that are still on disk. A
+`would_install` or `would_upgrade` entry has the download `url`, the checks it
+would go through in `verify` (`sha256`, `sha512`, `minisign`, `cosign`,
+`github-attestation`, `lockfile`; absent when there are none), the existing
+paths it would `replace` and the old ones it would `remove`.
 
 A command that fails before producing its result (an unknown command or flag,
 an app that is not in the registry, ...) prints an error document instead:

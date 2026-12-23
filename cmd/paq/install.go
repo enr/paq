@@ -27,6 +27,7 @@ var (
 	flagInstallNoSave        bool
 	flagInstallRequireVerify bool
 	flagInstallDest          string
+	flagInstallDryRun        bool
 )
 
 const maxParallel = 3
@@ -48,6 +49,7 @@ var installCmd = &cobra.Command{
   paq install ripgrep bat delta  # install multiple tools
   paq install terraform@1.9.8 --no-save --dest '/opt/paq/terraform-{{version}}/terraform'
                                  # side by side with other versions
+  paq install jq --dry-run       # show what would be done, without doing it
   paq install                    # install every tool from the manifest`,
 	Args:              cobra.ArbitraryArgs,
 	ValidArgsFunction: completeInstallableNames,
@@ -59,6 +61,7 @@ func init() {
 	installCmd.Flags().BoolVar(&flagInstallNoSave, "no-save", false, "Install without recording the tool in the manifest (ephemeral)")
 	installCmd.Flags().StringVar(&flagInstallDest, "dest", "", "Install destination for a single app (a template: {{version}} etc.); recorded for a new manifest entry")
 	installCmd.Flags().BoolVar(&flagInstallRequireVerify, "require-verify", false, "Fail instead of warning when a recipe has no checksum or signature (also PAQ_REQUIRE_VERIFY=1)")
+	installCmd.Flags().BoolVar(&flagInstallDryRun, "dry-run", false, dryRunFlagUsage)
 	rootCmd.AddCommand(installCmd)
 }
 
@@ -92,11 +95,12 @@ func runInstall(cmd *cobra.Command, args []string) error {
 		}
 		hooks := appHooks(name, "")
 		hooks.Force = flagInstallForce
+		hooks.DryRun = flagInstallDryRun
 		if ui.IsTTY() && !ui.Global.JSON {
 			hooks.CosignMissing = cosignPrompt(cfg, name, os.Stdin)
 		}
 		res := ui.ActionResult{Name: name}
-		hooks.OnResult = installResultHook(&res)
+		hooks.OnResult = installResultHook(&res, hooks)
 		progress := ui.NewProgressFn(name)
 		err = install.Run(ctx, cfg, name, progress, hooks)
 		if err == nil {
@@ -153,9 +157,10 @@ func runInstall(cmd *cobra.Command, args []string) error {
 // install succeeded; the writes are serialized, as they share one file.
 func installParallel(ctx context.Context, cfg *config.Config, names []string, commits map[string]func(func(string)) error) error {
 	var manifestMu sync.Mutex
-	return runParallel(ctx, names, "installed", func(ctx context.Context, name string, hooks *install.Hooks, res *ui.ActionResult) error {
+	return runParallel(ctx, names, batchVerb("installed", flagInstallDryRun), func(ctx context.Context, name string, hooks *install.Hooks, res *ui.ActionResult) error {
 		hooks.Force = flagInstallForce
-		hooks.OnResult = installResultHook(res)
+		hooks.DryRun = flagInstallDryRun
+		hooks.OnResult = installResultHook(res, hooks)
 		if err := install.Run(ctx, cfg, name, nil, hooks); err != nil {
 			return err
 		}
@@ -170,9 +175,14 @@ func installParallel(ctx context.Context, cfg *config.Config, names []string, co
 }
 
 // installResultHook returns an OnResult hook that fills res from the
-// pipeline's outcome.
-func installResultHook(res *ui.ActionResult) func(install.Result) {
+// pipeline's outcome, showing the plan of a dry run through hooks.
+func installResultHook(res *ui.ActionResult, hooks *install.Hooks) func(install.Result) {
 	return func(r install.Result) {
+		if r.Plan != nil {
+			res.Status = "would_install"
+			reportPlan(res, r, nil, hooks)
+			return
+		}
 		res.Status, res.Version, res.Dest = "installed", r.Version, r.Dest
 		if r.AlreadyInstalled {
 			res.Status = "already_installed"
@@ -377,10 +387,23 @@ func parseInstallArg(arg string) (name, version string, err error) {
 // honoring --no-save. The returned commit, to call once the install
 // succeeded, writes the manifest and reports the write through ok.
 func prepareInstallArg(cfg *config.Config, name, version, dest string) (commit func(ok func(string)) error, err error) {
-	_, existed := cfg.Apps[name]
+	old, existed := cfg.Apps[name]
 	persist, err := prepareManifestEntry(cfg, name, version, dest, !flagInstallNoSave)
 	if err != nil {
 		return nil, err
+	}
+	if flagInstallDryRun {
+		return func(ok func(string)) error {
+			path, err := config.UserManifestPath()
+			switch {
+			case err != nil || flagInstallNoSave:
+			case !existed:
+				ok(fmt.Sprintf("dry-run: would add %s to %s", name, path))
+			case version != "" && version != old.Version:
+				ok(fmt.Sprintf("dry-run: would set %s version to %s in %s", name, version, path))
+			}
+			return nil
+		}, nil
 	}
 	return func(ok func(string)) error {
 		path, err := persist()

@@ -41,6 +41,10 @@ type Hooks struct {
 	// verification instead of only warning (--require-verify or
 	// PAQ_REQUIRE_VERIFY).
 	RequireVerify bool
+	// DryRun stops the pipeline once it knows what it would download and
+	// where it would install it: OnResult gets a Result with Plan set, and
+	// nothing is downloaded or written.
+	DryRun bool
 	// IgnoreLock skips paq.lock.toml when resolving a "latest"-tracking app,
 	// forcing a live resolution even if a lock entry exists. Set by `paq
 	// upgrade`, whose entire job is checking upstream for a newer release.
@@ -63,6 +67,18 @@ type Result struct {
 	// AlreadyInstalled is true when the version was already on disk and
 	// nothing was downloaded.
 	AlreadyInstalled bool
+	// Plan is set only by a dry run that would install something.
+	Plan *Plan
+}
+
+// Plan is what a dry run found it would do.
+type Plan struct {
+	URL string
+	// Checks names the verifications the download would go through.
+	Checks []string
+	// Paths are the files (or the directory) the install would write, Links
+	// the symlinks it would create in the bin directory.
+	Paths, Links []string
 }
 
 // shownError marks an error as already shown to the user via the OnFail hook,
@@ -404,6 +420,42 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	}
 	dbg("asset name: %q", assetName)
 
+	if hooks.DryRun {
+		plan := &Plan{URL: downloadURL, Checks: plannedChecks(spec, lockedSHA256 != "")}
+		switch {
+		case spec.Extract != "":
+			plan.Paths = []string{dest}
+		case len(spec.Binaries) > 0:
+			bins, err := resolveBinaries(spec, vars, assetName)
+			if err != nil {
+				return err
+			}
+			for _, b := range bins {
+				plan.Paths = append(plan.Paths, filepath.Join(dest, b.To))
+			}
+		default:
+			if !hooks.Force {
+				if err := checkDestSafeToReplace(dest); err != nil {
+					return err
+				}
+			}
+			plan.Paths = []string{dest}
+			if len(spec.Links) > 0 && plat.OS != "windows" {
+				binDir, err := linksDir(cfg)
+				if err != nil {
+					return err
+				}
+				for _, l := range spec.Links {
+					plan.Links = append(plan.Links, filepath.Join(binDir, filepath.Base(filepath.FromSlash(l))))
+				}
+			}
+		}
+		if hooks.OnResult != nil {
+			hooks.OnResult(Result{Version: ver, Dest: dest, Plan: plan})
+		}
+		return nil
+	}
+
 	// resolveAuxURL builds the URL of an auxiliary asset (checksum, signature)
 	// in a backend-aware way. For the "github" backend the download URL may be
 	// the asset's API endpoint (…/releases/assets/{id}), which doesn't contain
@@ -727,34 +779,9 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		// Works both with an archive (extraction by basename) and without one
 		// (the downloaded artifact is the executable, e.g. binaries with os/arch/version in the name).
 		kind = "binaries"
-		bins := make([]ResolvedBinary, 0, len(spec.Binaries))
-		for _, b := range spec.Binaries {
-			var from, to string
-			if b.From != "" {
-				from, err = template.Resolve(b.From, vars)
-				if err != nil {
-					return fmt.Errorf("resolve binary from %q: %w", b.From, err)
-				}
-			}
-			if b.To != "" {
-				to, err = template.Resolve(b.To, vars)
-				if err != nil {
-					return fmt.Errorf("resolve binary to %q: %w", b.To, err)
-				}
-			}
-			// Default for the installed name: From's basename, or (bare
-			// download with no From) the name of the downloaded asset.
-			if to == "" {
-				if from != "" {
-					to = filepath.Base(from)
-				} else {
-					to = assetName
-					if spec.Archive == "gz" {
-						to = strings.TrimSuffix(to, ".gz")
-					}
-				}
-			}
-			bins = append(bins, ResolvedBinary{From: from, To: to})
+		bins, err2 := resolveBinaries(spec, vars, assetName)
+		if err2 != nil {
+			return err2
 		}
 		installedFiles, err = InstallBinaries(artifactPath, spec.Archive, bins, dest, chmod, archiveOpts)
 		if err != nil {
@@ -771,12 +798,9 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err := InstallDir(artifactPath, spec.Archive, dest, archiveOpts); err != nil {
 			return fmt.Errorf("install dir: %w", err)
 		}
-		binDir, _ := config.DefaultDestRoots(cfg.Defaults)
-		if binDir, err = expandHome(binDir); err != nil {
-			return fmt.Errorf("resolve bin dir: %w", err)
-		}
-		if binDir, err = config.AbsDest(binDir); err != nil {
-			return fmt.Errorf("resolve bin dir: %w", err)
+		binDir, err2 := linksDir(cfg)
+		if err2 != nil {
+			return err2
 		}
 		if links, err = createLinks(spec.Links, dest, binDir, warn); err != nil {
 			return err
@@ -853,6 +877,75 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		hooks.OnResult(Result{Version: ver, Dest: dest})
 	}
 	return nil
+}
+
+// resolveBinaries resolves the names of a multi-binary recipe: what to look
+// for in the archive and what to install it as.
+func resolveBinaries(spec config.Spec, vars template.Vars, assetName string) ([]ResolvedBinary, error) {
+	bins := make([]ResolvedBinary, 0, len(spec.Binaries))
+	for _, b := range spec.Binaries {
+		var from, to string
+		var err error
+		if b.From != "" {
+			from, err = template.Resolve(b.From, vars)
+			if err != nil {
+				return nil, fmt.Errorf("resolve binary from %q: %w", b.From, err)
+			}
+		}
+		if b.To != "" {
+			to, err = template.Resolve(b.To, vars)
+			if err != nil {
+				return nil, fmt.Errorf("resolve binary to %q: %w", b.To, err)
+			}
+		}
+		// Default for the installed name: From's basename, or (bare
+		// download with no From) the name of the downloaded asset.
+		if to == "" {
+			if from != "" {
+				to = filepath.Base(from)
+			} else {
+				to = assetName
+				if spec.Archive == "gz" {
+					to = strings.TrimSuffix(to, ".gz")
+				}
+			}
+		}
+		bins = append(bins, ResolvedBinary{From: from, To: to})
+	}
+	return bins, nil
+}
+
+// linksDir returns the directory a recipe's links are created in: the
+// default bin directory, resolved.
+func linksDir(cfg *config.Config) (string, error) {
+	binDir, _ := config.DefaultDestRoots(cfg.Defaults)
+	binDir, err := expandHome(binDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve bin dir: %w", err)
+	}
+	if binDir, err = config.AbsDest(binDir); err != nil {
+		return "", fmt.Errorf("resolve bin dir: %w", err)
+	}
+	return binDir, nil
+}
+
+// plannedChecks names the verifications an install of spec goes through;
+// locked reports whether paq.lock.toml pins this platform's archive.
+func plannedChecks(spec config.Spec, locked bool) []string {
+	v := spec.Verify
+	var checks []string
+	add := func(on bool, name string) {
+		if on {
+			checks = append(checks, name)
+		}
+	}
+	add(v.SHA256 != "" || v.SHA256Asset != "" || v.SHA256URL != "", "sha256")
+	add(v.SHA512 != "" || v.SHA512Asset != "", "sha512")
+	add(v.Minisign.PublicKey != "", "minisign")
+	add(v.Cosign.Signature != "" || v.Cosign.Bundle != "", "cosign")
+	add(v.GitHubAttestation != nil, "github-attestation")
+	add(locked, "lockfile")
+	return checks
 }
 
 // ResolveVars applies the spec's/app's platform overrides (arch/os/env) and

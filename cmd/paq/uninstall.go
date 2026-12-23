@@ -486,7 +486,18 @@ func parseAppRef(ref string) (name, version string) {
 // point inside its dest. A link re-pointed since (e.g. to a newer version
 // installed elsewhere) belongs to that installation and is left alone.
 func removeLinks(rec state.InstalledApp) error {
+	for _, l := range ownLinks(rec) {
+		if err := os.Remove(l); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove link %s: %w", l, err)
+		}
+	}
+	return nil
+}
+
+// ownLinks returns rec's symlinks that still point inside its dest.
+func ownLinks(rec state.InstalledApp) []string {
 	dest := filepath.Clean(rec.Dest)
+	var links []string
 	for _, l := range rec.Links {
 		target, err := os.Readlink(l)
 		if err != nil {
@@ -495,9 +506,7 @@ func removeLinks(rec state.InstalledApp) error {
 		if rel, err := filepath.Rel(dest, filepath.Clean(target)); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			continue
 		}
-		if err := os.Remove(l); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove link %s: %w", l, err)
-		}
+		links = append(links, l)
 	}
-	return nil
+	return links
 }
