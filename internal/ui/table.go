@@ -71,7 +71,7 @@ func PrintLsTable(entries []LsEntry) error {
 		fmt.Printf(fmtStr, headers[0], headers[1], headers[2], "DEST")
 		fmt.Printf(fmtStr, strings.Repeat("-", w[0]), strings.Repeat("-", w[1]), strings.Repeat("-", w[2]), "----")
 		for _, rec := range pkgs {
-			fmt.Printf(fmtStr, rec.Name, rec.Version, rec.Kind, homeRelative(rec.Dest))
+			fmt.Printf(fmtStr, rec.Name, rec.Version, rec.Kind, lsDest(rec))
 		}
 		return nil
 	}
@@ -89,11 +89,27 @@ func PrintLsTable(entries []LsEntry) error {
 			nameStyle.Width(w[0]).Render(rec.Name),
 			lipgloss.NewStyle().Width(w[1]).Render(rec.Version),
 			dimStyle.Width(w[2]).Render(rec.Kind),
-			dimStyle.Render(homeRelative(rec.Dest)),
+			dimStyle.Render(lsDest(rec)),
 		)
 		fmt.Println(row)
 	}
 	return nil
+}
+
+// lsDest is the DEST cell of rec: where its executables are when they sit in a
+// shared bin directory, e.g. "~/.local/bin/jq" or "~/.local/bin/{uv,uvx}".
+func lsDest(rec state.InstalledApp) string {
+	if rec.Kind != "binaries" || len(rec.Files) == 0 {
+		return homeRelative(rec.Dest)
+	}
+	if len(rec.Files) == 1 {
+		return homeRelative(rec.Files[0])
+	}
+	names := make([]string, len(rec.Files))
+	for i, f := range rec.Files {
+		names[i] = filepath.Base(f)
+	}
+	return homeRelative(rec.Dest) + string(filepath.Separator) + "{" + strings.Join(names, ",") + "}"
 }
 
 // homeRelative shortens a path under the home directory to ~/..., the way
@@ -187,6 +203,10 @@ type OutdatedEntry struct {
 	// Pending is the newest release skipped for being younger than
 	// minimum_release_age, nil if none.
 	Pending *version.PendingRelease `json:"pending,omitempty"`
+	// Error is set, and Installed and Latest empty, when the app could not be
+	// checked. Such an entry is only listed in --json.
+	Error string `json:"error,omitempty"`
+	Hint  string `json:"hint,omitempty"`
 }
 
 // pendingText renders a release held back by minimum_release_age, e.g.
@@ -215,7 +235,7 @@ func PrintOutdatedTable(entries []OutdatedEntry) error {
 	}
 
 	if len(entries) == 0 {
-		fmt.Println("All tools are up to date.")
+		Notice("All tools are up to date.")
 		return nil
 	}
 

@@ -77,7 +77,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 	if len(args) == 1 {
 		name := args[0]
 		if _, ok := cfg.Apps[name]; !ok {
-			return fmt.Errorf("app %q not found in manifest (~/.config/paq/config.toml)", name)
+			return fmt.Errorf("app %q not found in manifest (%s)", name, manifestPath())
 		}
 		hooks := appHooks(name, "")
 		if ui.IsTTY() && !ui.Global.JSON {
@@ -92,7 +92,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 		// Validate every name before upgrading anything.
 		for _, name := range args {
 			if _, ok := cfg.Apps[name]; !ok {
-				return fmt.Errorf("app %q not found in manifest (~/.config/paq/config.toml)", name)
+				return fmt.Errorf("app %q not found in manifest (%s)", name, manifestPath())
 			}
 		}
 		names = args
@@ -102,7 +102,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 			if ui.Global.JSON {
 				return printResults([]ui.ActionResult{})
 			}
-			fmt.Println("No apps configured in manifest (~/.config/paq/config.toml): nothing to upgrade.")
+			ui.Notice("No apps configured in manifest (%s): nothing to upgrade.", manifestPath())
 			return nil
 		}
 		for name := range cfg.Apps {
@@ -110,7 +110,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	return runParallel(ctx, names, batchVerb("upgraded", flagUpgradeDryRun), func(ctx context.Context, name string, hooks *install.Hooks, res *ui.ActionResult) error {
+	return runParallel(ctx, names, batchVerb("upgraded", "to upgrade", flagUpgradeDryRun), func(ctx context.Context, name string, hooks *install.Hooks, res *ui.ActionResult) error {
 		return upgradeApp(ctx, cfg, name, hooks, nil, res)
 	})
 }

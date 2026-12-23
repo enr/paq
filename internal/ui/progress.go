@@ -16,7 +16,7 @@ var stderrIsTTY = func() bool { return term.IsTerminal(int(os.Stderr.Fd())) }
 // NewProgressFn returns a ProgressFn that shows the download's progress on
 // stderr: a text progress bar when colors are enabled, otherwise just the
 // percentage. Without a terminal (CI logs, pipes) it returns nil: the
-// "Downloading X..." and "Downloaded X" lines already frame the download,
+// "Downloading X..." and "Installed X" lines already frame the download,
 // and \r-terminated updates would only fill the log.
 func NewProgressFn(label string) download.ProgressFn {
 	if Global.Quiet || !stderrIsTTY() {
@@ -45,7 +45,7 @@ func NewProgressFn(label string) download.ProgressFn {
 		}
 		lastPct = pct
 
-		if IsColorEnabled() {
+		if colorEnabled(os.Stderr) {
 			// ANSI text progress bar.
 			width := 40
 			filled := width * pct / 100

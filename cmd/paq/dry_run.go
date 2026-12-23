@@ -13,10 +13,11 @@ import (
 // and upgrade.
 const dryRunFlagUsage = "Resolve versions and show what would be downloaded, written and removed, without doing it"
 
-// batchVerb returns the word a parallel run's summary counts apps with.
-func batchVerb(verb string, dryRun bool) string {
+// batchVerb returns the words a parallel run's summary counts the apps it
+// installed or upgraded with: verb, or planned in a dry run.
+func batchVerb(verb, planned string, dryRun bool) string {
 	if dryRun {
-		return "checked"
+		return planned
 	}
 	return verb
 }
@@ -39,10 +40,11 @@ func reportPlan(res *ui.ActionResult, r install.Result, remove []string, hooks *
 		what = "upgrade " + res.Name + " to "
 	}
 	hooks.OnStep("dry-run: would " + what + r.Version)
+	hooks.OnStep("  download: " + res.URL)
 	for _, p := range append(r.Plan.Paths, r.Plan.Links...) {
-		label := "write:  "
+		label := "write:   "
 		if slices.Contains(res.Replace, p) {
-			label = "replace:"
+			label = "replace: "
 		}
 		hooks.OnStep("  " + label + " " + p)
 	}
@@ -50,8 +52,8 @@ func reportPlan(res *ui.ActionResult, r install.Result, remove []string, hooks *
 	if len(res.Verify) > 0 {
 		checks = strings.Join(res.Verify, ", ")
 	}
-	hooks.OnStep("  verify:  " + checks)
+	hooks.OnStep("  verify:   " + checks)
 	for _, p := range remove {
-		hooks.OnStep("  remove:  " + p)
+		hooks.OnStep("  remove:   " + p)
 	}
 }

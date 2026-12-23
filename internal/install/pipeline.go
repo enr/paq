@@ -135,6 +135,12 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 			hooks.OnOK(msg)
 		}
 	}
+	// info reports the intermediate steps, shown with --verbose only.
+	info := func(msg string) {
+		if hooks.OnInfo != nil {
+			hooks.OnInfo(msg)
+		}
+	}
 	warn := func(msg string) {
 		if hooks.OnWarn != nil {
 			hooks.OnWarn(msg)
@@ -250,7 +256,11 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	//   - version omitted → the spec's default_version; if absent, "latest"
 	//   - "latest"        → live resolution via strategy/backend (no fallback)
 	//   - "x.y.z"         → explicit pin
-	step(fmt.Sprintf("Resolving version for %s...", appName))
+	if hooks.IgnoreLock {
+		info(fmt.Sprintf("Resolving version for %s...", appName)) // already announced by upgrade
+	} else {
+		step(fmt.Sprintf("Resolving version for %s...", appName))
+	}
 	var versionProvider version.Provider
 	// resolvedLive marks that this run actually performed a live "latest"
 	// resolution (as opposed to reusing a lock entry or a fixed/default
@@ -312,7 +322,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		}
 		return fmt.Errorf("resolve version: %w", err)
 	}
-	ok(fmt.Sprintf("Version: %s (tag: %s)", ver, tag))
+	info(fmt.Sprintf("Version: %s (tag: %s)", ver, tag))
 
 	// FEATURE-1: skip if already installed (unless --force). The record alone
 	// is not enough: a restored CI cache or a broken image can keep the state
@@ -356,7 +366,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	}
 
 	// 6. Resolve the artifact URL.
-	step(fmt.Sprintf("Resolving download URL for %s...", appName))
+	info(fmt.Sprintf("Resolving download URL for %s...", appName))
 
 	// matchedAsset is the name of the release asset the github backend picked:
 	// spec.Asset may be a glob, so its expansion is not necessarily the name.
@@ -382,7 +392,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	if err != nil {
 		return fmt.Errorf("resolve download URL: %w", err)
 	}
-	ok(fmt.Sprintf("URL: %s", downloadURL))
+	info(fmt.Sprintf("URL: %s", downloadURL))
 	dbg("resolved: os=%q arch=%q env=%q dest=%q", vars.OS, vars.Arch, vars.Env, dest)
 
 	// Variables for asset names.
@@ -494,7 +504,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 				return fmt.Errorf("resolve sha256_asset URL: %w", err2)
 			}
 		}
-		step("Downloading checksum file...")
+		info("Downloading checksum file...")
 		dbg("sha256 checksum URL: %s", checksumURL)
 		checksumPath, err = download.ToTemp(ctx, client, checksumURL, nil)
 		if err != nil {
@@ -512,7 +522,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err2 != nil {
 			return fmt.Errorf("resolve sha512_asset URL: %w", err2)
 		}
-		step("Downloading checksum file...")
+		info("Downloading checksum file...")
 		dbg("sha512 checksum URL: %s", checksum512URL)
 		checksum512Path, err = download.ToTemp(ctx, client, checksum512URL, nil)
 		if err != nil {
@@ -530,7 +540,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err2 != nil {
 			return fmt.Errorf("resolve signed_asset URL: %w", err2)
 		}
-		step("Downloading signature file...")
+		info("Downloading signature file...")
 		dbg("minisign signature URL: %s", sigURL)
 		sigPath, err = download.ToTemp(ctx, client, sigURL, nil)
 		if err != nil {
@@ -576,7 +586,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err2 != nil {
 			return fmt.Errorf("resolve cosign signature URL: %w", err2)
 		}
-		step("Downloading cosign signature...")
+		info("Downloading cosign signature...")
 		dbg("cosign signature URL: %s", cosignSigURL)
 		cosignSigPath, err = download.ToTemp(ctx, client, cosignSigURL, nil)
 		if err != nil {
@@ -592,7 +602,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	// checkCosign verifies the downloaded cosign signature or bundle of target.
 	checkCosign := func(target string) error {
 		c := spec.Verify.Cosign
-		step("Verifying cosign signature...")
+		info("Verifying cosign signature...")
 		var err error
 		switch {
 		case c.Signature != "":
@@ -605,17 +615,17 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err != nil {
 			return fmt.Errorf("signature verification failed: %w", err)
 		}
-		ok("Cosign signature OK")
+		info("Cosign signature OK")
 		return nil
 	}
 
 	// 8. Verify the checksum's minisign signature (BEFORE downloading the artifact).
 	if spec.Verify.Minisign.PublicKey != "" && sigPath != "" && checksumPath != "" {
-		step("Verifying signature...")
+		info("Verifying signature...")
 		if err := verify.CheckMinisign(checksumPath, sigPath, spec.Verify.Minisign.PublicKey); err != nil {
 			return fmt.Errorf("signature verification failed: %w", err)
 		}
-		ok("Signature OK")
+		info("Signature OK")
 	}
 	// The cosign signature of the checksum document is checked here too; one
 	// of the artifact itself can only be checked after step 9.
@@ -665,7 +675,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err != nil {
 			return fmt.Errorf("download artifact: %w", err)
 		}
-		ok(fmt.Sprintf("Downloaded %s", assetName))
+		info(fmt.Sprintf("Downloaded %s", assetName))
 	}
 	defer os.Remove(artifactPath)
 	dbg("artifact saved to %s", artifactPath)
@@ -682,23 +692,23 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	// Checksum verification only (minisign already verified above).
 	if verifyPlan.SHA256Literal != "" || verifyPlan.SHA256AssetPath != "" ||
 		verifyPlan.SHA512Literal != "" || verifyPlan.SHA512AssetPath != "" {
-		step("Verifying integrity...")
+		info("Verifying integrity...")
 		verifyPlan.MinisignPubKey = "" // already verified
 		verifyPlan.MinisignSigPath = ""
 		if err := verify.Run(verifyPlan); err != nil {
 			return err
 		}
-		ok("Integrity OK")
+		info("Integrity OK")
 	}
 
 	// The lock entry pins this platform's archive, not only its version: a
 	// different archive under the same release is refused.
 	if lockedSHA256 != "" {
-		step("Verifying against paq.lock.toml...")
+		info("Verifying against paq.lock.toml...")
 		if err := verify.CheckFile(artifactPath, lockedSHA256); err != nil {
 			return fmt.Errorf("%s does not match the sha256 paq.lock.toml recorded for %s (if upstream really replaced it, `paq lock delete %s` lets the next install re-resolve it): %w", assetName, plat.Key(), appName, err)
 		}
-		ok("Lock sha256 OK")
+		info("Lock sha256 OK")
 	}
 
 	// 11. Compute the artifact's SHA256 for the state.
@@ -715,7 +725,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if artifactSHA256 == "" {
 			return fmt.Errorf("cannot verify the GitHub attestation: the artifact could not be hashed")
 		}
-		step("Verifying GitHub attestation...")
+		info("Verifying GitHub attestation...")
 		bundles, err := backend.FetchAttestationBundles(ctx, client, attestation.Repo, artifactSHA256)
 		if err != nil {
 			return fmt.Errorf("fetch GitHub attestations: %w", err)
@@ -724,7 +734,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err := verify.CheckGitHubAttestations(ctx, cosignPath, artifactPath, bundles, attestation); err != nil {
 			return fmt.Errorf("attestation verification failed: %w", err)
 		}
-		ok("GitHub attestation OK")
+		info("GitHub attestation OK")
 	}
 
 	// Every check passed: keep the archive for later runs.
@@ -737,7 +747,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	}
 
 	// 12. Install.
-	step(fmt.Sprintf("Installing to %s...", dest))
+	info(fmt.Sprintf("Installing to %s...", dest))
 	dbg("install: archive=%q strip_components=%d subdir=%q extract=%q chmod=%q", spec.Archive, spec.StripComponents, spec.Subdir, spec.Extract, spec.Chmod)
 	archiveOpts := archive.ExtractOpts{
 		StripComponents: spec.StripComponents,

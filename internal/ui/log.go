@@ -28,11 +28,11 @@ var (
 	fieldValStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("14")) // cyan (value)
 )
 
-// render formats "<symbol> <text>", coloring both when colors are enabled,
-// otherwise returns the plain-text version.
-func render(style lipgloss.Style, symbol, text string) string {
-	if IsColorEnabled() {
-		return style.Render(symbol + " " + text)
+// render formats "<symbol> <text>" for out, coloring both when colors are
+// enabled there, otherwise returns the plain-text version.
+func render(out *os.File, style lipgloss.Style, symbol, text string) string {
+	if colorEnabled(out) {
+		return styled(out, style, symbol+" "+text)
 	}
 	return symbol + " " + text
 }
@@ -48,7 +48,16 @@ func Step(msg string, args ...any) {
 	if Global.JSON {
 		out = os.Stderr
 	}
-	fmt.Fprintln(out, render(stepStyle, "→", fmt.Sprintf(msg, args...)))
+	fmt.Fprintln(out, render(out, stepStyle, "→", fmt.Sprintf(msg, args...)))
+}
+
+// Notice prints a plain sentence in place of an empty result (e.g. "No tools
+// installed.") on stdout. Suppressed with --quiet.
+func Notice(msg string, args ...any) {
+	if Global.Quiet {
+		return
+	}
+	fmt.Printf(msg+"\n", args...)
 }
 
 // OK prints a success message (green).
@@ -61,23 +70,23 @@ func OK(msg string, args ...any) {
 	if Global.JSON {
 		out = os.Stderr
 	}
-	fmt.Fprintln(out, render(okStyle, "✓", fmt.Sprintf(msg, args...)))
+	fmt.Fprintln(out, render(out, okStyle, "✓", fmt.Sprintf(msg, args...)))
 }
 
 // renderField formats a key/value row "<symbol> <key>: <value> <note>":
 // the symbol is colored by the status (symStyle), the key in bold, the value
 // in cyan and any note in gray. Without colors returns aligned plain text.
-func renderField(symStyle lipgloss.Style, symbol, label, value, note string) string {
-	if !IsColorEnabled() {
+func renderField(out *os.File, symStyle lipgloss.Style, symbol, label, value, note string) string {
+	if !colorEnabled(out) {
 		line := fmt.Sprintf("%s %-14s %s", symbol, label+":", value)
 		if note != "" {
 			line += " " + note
 		}
 		return line
 	}
-	line := symStyle.Render(symbol) + " " + fieldKeyStyle.Render(label+":") + " " + fieldValStyle.Render(value)
+	line := styled(out, symStyle, symbol) + " " + styled(out, fieldKeyStyle, label+":") + " " + styled(out, fieldValStyle, value)
 	if note != "" {
-		line += " " + dimStyle.Render(note)
+		line += " " + styled(out, dimStyle, note)
 	}
 	return line
 }
@@ -92,25 +101,25 @@ func OKField(label, value string) {
 	if Global.JSON {
 		out = os.Stderr
 	}
-	fmt.Fprintln(out, renderField(okStyle, "✓", label, value, ""))
+	fmt.Fprintln(out, renderField(out, okStyle, "✓", label, value, ""))
 }
 
 // WarnField prints a diagnostic row "! key: value (note)" (yellow) to
 // stderr; the note is in gray and can be empty. Like Warn, not gated by --quiet.
 func WarnField(label, value, note string) {
-	fmt.Fprintln(os.Stderr, renderField(warnStyle, "!", label, value, note))
+	fmt.Fprintln(os.Stderr, renderField(os.Stderr, warnStyle, "!", label, value, note))
 }
 
 // Fail prints an error message to stderr (red).
 func Fail(msg string, args ...any) {
-	fmt.Fprintln(os.Stderr, render(failStyle, "✗", fmt.Sprintf(msg, args...)))
+	fmt.Fprintln(os.Stderr, render(os.Stderr, failStyle, "✗", fmt.Sprintf(msg, args...)))
 }
 
 // Warn prints a visible warning to stderr (yellow).
 // Unlike Info it is not gated by --verbose: it's used for security warnings
 // (e.g. a tool installed without integrity verification) that must stay visible.
 func Warn(msg string, args ...any) {
-	fmt.Fprintln(os.Stderr, render(warnStyle, "!", fmt.Sprintf(msg, args...)))
+	fmt.Fprintln(os.Stderr, render(os.Stderr, warnStyle, "!", fmt.Sprintf(msg, args...)))
 }
 
 // Hint prints a suggestion to stderr (blue): guidance on how to resolve the
@@ -119,7 +128,7 @@ func Hint(msg string, args ...any) {
 	if Global.Quiet {
 		return
 	}
-	fmt.Fprintln(os.Stderr, render(hintStyle, "↪", "hint: "+fmt.Sprintf(msg, args...)))
+	fmt.Fprintln(os.Stderr, render(os.Stderr, hintStyle, "↪", "hint: "+fmt.Sprintf(msg, args...)))
 }
 
 // Info prints an informational message (with --verbose or --debug).
@@ -132,7 +141,7 @@ func Info(msg string, args ...any) {
 	if Global.JSON {
 		out = os.Stderr
 	}
-	fmt.Fprintln(out, render(infoStyle, "·", fmt.Sprintf(msg, args...)))
+	fmt.Fprintln(out, render(out, infoStyle, "·", fmt.Sprintf(msg, args...)))
 }
 
 // Debug prints detailed diagnostics to stderr (with --debug): shows internal
@@ -142,8 +151,8 @@ func Debug(msg string, args ...any) {
 		return
 	}
 	text := fmt.Sprintf(msg, args...)
-	if IsColorEnabled() {
-		fmt.Fprintln(os.Stderr, debugTagStyle.Render("[debug]")+" "+debugStyle.Render(text))
+	if colorEnabled(os.Stderr) {
+		fmt.Fprintln(os.Stderr, styled(os.Stderr, debugTagStyle, "[debug]")+" "+styled(os.Stderr, debugStyle, text))
 	} else {
 		fmt.Fprintln(os.Stderr, "[debug] "+text)
 	}

@@ -19,7 +19,7 @@ func TestHintFor(t *testing.T) {
 		{"sha256 mismatch", errors.New("integrity check failed: sha256 mismatch for x"), "corrupted or tampered"},
 		{"sha512 mismatch", errors.New("integrity check failed: sha512 mismatch for x"), "corrupted or tampered"},
 		{"signature", errors.New("signature verification failed: minisign signature is invalid"), "signature could not be verified"},
-		{"manifest", errors.New(`app "rg" not found in manifest`), "~/.config/paq/config.toml"},
+		{"manifest", errors.New(`app "rg" not found in manifest`), manifestPath()},
 		{"registry", errors.New(`spec "rg" not found in registry`), "paq search"},
 		{"unknown backend", errors.New(`resolve download URL: unknown backend: "gihub"`), `"npm"`},
 		{"unsupported platform", errors.New(`"bat" is not available for linux/arm64 (supported: linux/amd64)`), "no build for your OS/architecture"},

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -143,4 +144,28 @@ func TestDebugEnabled(t *testing.T) {
 	if !strings.Contains(errOut, "[debug] temp dir /tmp/paq-1") {
 		t.Errorf("Debug with --debug: stderr = %q, want it to contain the message", errOut)
 	}
+}
+
+func TestNoticeQuiet(t *testing.T) {
+	if out, _ := withGlobal(t, Config{}, func() { Notice("No %s.", "tools") }); out != "No tools.\n" {
+		t.Errorf("Notice: stdout = %q", out)
+	}
+	if out, _ := withGlobal(t, Config{Quiet: true}, func() { Notice("No tools.") }); out != "" {
+		t.Errorf("Notice with Quiet: stdout = %q, want empty", out)
+	}
+}
+
+// With stdout on a terminal and stderr redirected to a file, the file must
+// not get ANSI codes.
+func TestColorIsDecidedPerStream(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	saved := isTerminal
+	t.Cleanup(func() { isTerminal = saved })
+	withGlobal(t, Config{}, func() {
+		stdout := os.Stdout
+		isTerminal = func(f *os.File) bool { return f == stdout }
+		if !IsColorEnabled() || colorEnabled(os.Stderr) {
+			t.Error("want colors on stdout only")
+		}
+	})
 }

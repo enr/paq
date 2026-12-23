@@ -142,7 +142,7 @@ func runInstall(cmd *cobra.Command, args []string) error {
 		if ui.Global.JSON {
 			return printResults([]ui.ActionResult{})
 		}
-		fmt.Println("No apps configured in manifest (~/.config/paq/config.toml): nothing to install.")
+		ui.Notice("No apps configured in manifest (%s): nothing to install.", manifestPath())
 		ui.Hint("install a tool with `paq install <name>` (find one with `paq search <name>`)")
 		return nil
 	}
@@ -158,7 +158,7 @@ func runInstall(cmd *cobra.Command, args []string) error {
 // install succeeded; the writes are serialized, as they share one file.
 func installParallel(ctx context.Context, cfg *config.Config, names []string, commits map[string]func(func(string)) error) error {
 	var manifestMu sync.Mutex
-	return runParallel(ctx, names, batchVerb("installed", flagInstallDryRun), func(ctx context.Context, name string, hooks *install.Hooks, res *ui.ActionResult) error {
+	return runParallel(ctx, names, batchVerb("installed", "to install", flagInstallDryRun), func(ctx context.Context, name string, hooks *install.Hooks, res *ui.ActionResult) error {
 		hooks.Force = flagInstallForce
 		hooks.DryRun = flagInstallDryRun
 		hooks.OnResult = installResultHook(res, hooks)
@@ -239,12 +239,11 @@ func (e batchError) Is(target error) bool {
 //
 // The apps are independent, so a failing one must not abort the others: every
 // action runs to completion (only Ctrl-C, via ctx, cancels the batch) and the
-// outcomes are collected into a final summary. verb names the successful
-// outcome in that summary ("installed", "upgraded").
+// outcomes are collected into a final summary. verb names the apps acted on
+// in that summary ("installed", "upgraded").
 func runParallel(ctx context.Context, names []string, verb string, action func(context.Context, string, *install.Hooks, *ui.ActionResult) error) error {
 	var (
 		stdoutMu sync.Mutex
-		done     int
 		failed   []string
 		results  []ui.ActionResult
 		// Tracked here rather than re-derived from the summary text: the
@@ -282,7 +281,6 @@ func runParallel(ctx context.Context, names []string, verb string, action func(c
 				}
 				return nil
 			}
-			done++
 			return nil
 		})
 	}
@@ -291,15 +289,37 @@ func runParallel(ctx context.Context, names []string, verb string, action func(c
 	if err := printResults(results); err != nil {
 		return err
 	}
+	summary := batchSummary(results, verb)
 	if len(failed) > 0 {
 		sort.Strings(failed)
 		return batchError{
-			msg:                fmt.Sprintf("%d %s, %d failed: %s", done, verb, len(failed), strings.Join(failed, "; ")),
+			msg:                fmt.Sprintf("%s, %d failed: %s", summary, len(failed), strings.Join(failed, "; ")),
 			failedVerification: failedVerification,
 		}
 	}
-	ui.OK("%d %s", done, verb)
+	ui.OK("%s", summary)
 	return nil
+}
+
+// batchSummary counts the outcomes of a parallel run, failures aside, e.g.
+// "0 upgraded, 1 up to date, 1 skipped": verb names the apps the run acted on.
+func batchSummary(results []ui.ActionResult, verb string) string {
+	done := 0
+	unchanged := map[string]int{"already_installed": 0, "up_to_date": 0, "skipped": 0}
+	for _, r := range results {
+		if _, ok := unchanged[r.Status]; ok {
+			unchanged[r.Status]++
+		} else if r.Status != "failed" {
+			done++
+		}
+	}
+	summary := fmt.Sprintf("%d %s", done, verb)
+	for _, status := range []string{"already_installed", "up_to_date", "skipped"} {
+		if n := unchanged[status]; n > 0 {
+			summary += fmt.Sprintf(", %d %s", n, strings.ReplaceAll(status, "_", " "))
+		}
+	}
+	return summary
 }
 
 // expandMetaArgs replaces each meta-package argument with its members,

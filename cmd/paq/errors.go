@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/enr/paq/internal/config"
 	"github.com/enr/paq/internal/ghtoken"
 	"github.com/enr/paq/internal/httperr"
 	"github.com/enr/paq/internal/install"
@@ -145,7 +146,7 @@ func hintFor(err error) string {
 
 	// Missing configuration.
 	case strings.Contains(msg, "not found in manifest"):
-		return "add the app to your manifest (~/.config/paq/config.toml), e.g.\n" +
+		return "add the app to your manifest (" + manifestPath() + "), e.g.\n" +
 			"    [apps.<name>]\n    use = \"<spec>\"\n    version = \"latest\""
 
 	case strings.Contains(msg, "not found in registry"):
@@ -186,6 +187,15 @@ func hintFor(err error) string {
 		return "re-run with --debug for a detailed trace of what paq attempted."
 	}
 	return ""
+}
+
+// manifestPath returns the path of the manifest in use, for messages.
+func manifestPath() string {
+	path, err := config.UserManifestPath()
+	if err != nil {
+		return "path unknown"
+	}
+	return path
 }
 
 // statusHint suggests a fix for an unexpected HTTP status. Whether a GitHub

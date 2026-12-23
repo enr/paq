@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -75,9 +74,9 @@ func listDefinitions(query string) error {
 
 	if len(rows) == 0 && !ui.Global.JSON {
 		if query != "" {
-			fmt.Printf("No tool definitions matching %q in the registry.\n", query)
+			ui.Notice("No tool definitions matching %q in the registry.", query)
 		} else {
-			fmt.Println("No tool definitions in the registry.")
+			ui.Notice("No tool definitions in the registry.")
 		}
 		return nil
 	}
