@@ -25,7 +25,7 @@ const initManifestSkeleton = `# paq user manifest.
 # bin = "~/.local/bin"
 # opt = "~/.local/opt"
 
-# Add a tool with 'paq import <name> --write', or add an [apps.<name>]
+# Add a tool with 'paq add <name> --write', or add an [apps.<name>]
 # table by hand, e.g.:
 #
 # [apps.rg]
@@ -34,8 +34,9 @@ const initManifestSkeleton = `# paq user manifest.
 `
 
 var initCmd = &cobra.Command{
-	Use:   "init",
-	Short: "Create a commented manifest skeleton at the default config path",
+	Use:     "init",
+	GroupID: groupManifest,
+	Short:   "Create a commented manifest skeleton at the default config path",
 	Long: "Create the user manifest (~/.config/paq/config.toml or its platform equivalent) " +
 		"with a commented skeleton, so a new install has something to edit instead of a blank file.",
 	Example: `  paq init

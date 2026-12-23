@@ -34,6 +34,7 @@ const maxParallel = 3
 
 var installCmd = &cobra.Command{
 	Use:     "install [app[@version]...]",
+	GroupID: groupDaily,
 	Aliases: []string{"i"},
 	Short:   "Install a tool (or all tools from manifest if no app specified)",
 	Long: "Install one or more tools. A name that isn't yet in the manifest is auto-imported " +

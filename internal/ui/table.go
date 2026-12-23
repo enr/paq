@@ -504,20 +504,23 @@ func PrintConfigShow(path string, exists bool, defaults config.Defaults, effBin,
 	return nil
 }
 
-// PrintInfoDetail prints an app's details (recipe + installed versions).
+// PrintInfoDetail prints a tool's details (recipe + installed versions).
+// inManifest tells an app the manifest declares from a registry tool, whose app
+// only names the recipe.
 // installed contains all the app's versions present in the state (can be
 // empty). lockedVersion is the version pinned for name in paq.lock.toml, or
 // "" if the app is unpinned or doesn't track "latest". vars carries the
 // offline-resolved template placeholders (platform, arch/os/env overrides,
 // meta-templates, and the version when pinned); fields that still contain an
 // unresolved {{version}}-family placeholder are shown raw instead of resolved.
-func PrintInfoDetail(name string, spec config.Spec, app config.AppEntry, installed []state.InstalledApp, lockedVersion string, vars template.Vars) error {
+func PrintInfoDetail(name string, spec config.Spec, app config.AppEntry, inManifest bool, installed []state.InstalledApp, lockedVersion string, vars template.Vars) error {
 	if Global.JSON {
 		out := map[string]any{
-			"name":      name,
-			"spec":      spec,
-			"app":       app,
-			"installed": installed,
+			"name":        name,
+			"spec":        spec,
+			"app":         app,
+			"in_manifest": inManifest,
+			"installed":   installed,
 		}
 		if lockedVersion != "" {
 			out["locked_version"] = lockedVersion
@@ -537,7 +540,11 @@ func PrintInfoDetail(name string, spec config.Spec, app config.AppEntry, install
 	}
 
 	fmt.Println()
-	render("App", name)
+	if inManifest {
+		render("App", name)
+	} else {
+		render("App", name+" (not in the manifest)")
+	}
 	render("Version", app.Version)
 	if lockedVersion != "" {
 		render("Locked ver", lockedVersion+" (paq.lock.toml)")
@@ -551,6 +558,8 @@ func PrintInfoDetail(name string, spec config.Spec, app config.AppEntry, install
 	render("Backend", spec.Backend)
 	render("Repo", spec.Repo)
 	render("Package", spec.Package)
+	render("Depends", strings.Join(spec.Depends, ", "))
+	render("Default version", spec.DefaultVersion)
 	render("Source", spec.Source)
 	resolvedAsset := resolveOrRaw(spec.Asset, vars)
 	render("Asset", resolvedAsset)

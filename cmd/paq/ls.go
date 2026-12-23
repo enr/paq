@@ -11,6 +11,7 @@ import (
 
 var lsCmd = &cobra.Command{
 	Use:     "ls",
+	GroupID: groupDaily,
 	Aliases: []string{"list"},
 	Short:   "List installed tools",
 	Long: "List every tool paq has installed, with its version, kind and destination. " +

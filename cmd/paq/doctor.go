@@ -46,11 +46,12 @@ type doctorReport struct {
 }
 
 var doctorCmd = &cobra.Command{
-	Use:   "doctor",
-	Short: "Check paq environment and configuration",
-	Long:  "Print diagnostic information about paq's environment: platform, config/state paths, install directories, and PATH.",
-	Args:  cobra.NoArgs,
-	RunE:  runDoctor,
+	Use:     "doctor",
+	GroupID: groupMaintenance,
+	Short:   "Check paq environment and configuration",
+	Long:    "Print diagnostic information about paq's environment: platform, config/state paths, install directories, and PATH.",
+	Args:    cobra.NoArgs,
+	RunE:    runDoctor,
 }
 
 var (

@@ -18,8 +18,9 @@ import (
 )
 
 var outdatedCmd = &cobra.Command{
-	Use:   "outdated",
-	Short: "List installed tools that have a newer upstream version",
+	Use:     "outdated",
+	GroupID: groupDaily,
+	Short:   "List installed tools that have a newer upstream version",
 	Long: "Check, for every installed app pinned to \"latest\", whether a newer upstream " +
 		"version is available, without installing it. Apps pinned to a fixed version, not " +
 		"installed, or whose backend cannot resolve \"latest\" are skipped (shown with --verbose). " +

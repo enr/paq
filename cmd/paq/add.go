@@ -10,37 +10,39 @@ import (
 )
 
 var (
-	flagImportAs      string
-	flagImportDest    string
-	flagImportVersion string
-	flagImportWrite   bool
-	flagImportForce   bool
+	flagAddAs      string
+	flagAddDest    string
+	flagAddVersion string
+	flagAddWrite   bool
+	flagAddForce   bool
 )
 
-var importCmd = &cobra.Command{
-	Use:   "import <spec>",
-	Short: "Generate a default manifest entry for a registry tool",
+var addCmd = &cobra.Command{
+	Use:     "add <spec>",
+	GroupID: groupManifest,
+	Aliases: []string{"import"},
+	Short:   "Generate a default manifest entry for a registry tool",
 	Long: "Generate a default [apps.<name>] manifest entry for a tool defined in the registry.\n" +
 		"By default the entry is printed to stdout; pass --write to add it to your manifest.",
-	Example: `  paq import ripgrep                                  # print the generated entry
-  paq import ripgrep --write                          # add it to your manifest
-  paq import ripgrep --as rg --dest ~/bin/rg --write   # customize name/dest, then:
+	Example: `  paq add ripgrep                                  # print the generated entry
+  paq add ripgrep --write                          # add it to your manifest
+  paq add ripgrep --as rg --dest ~/bin/rg --write  # customize name/dest, then:
   paq install rg`,
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: completeRegistrySpecs,
-	RunE:              runImport,
+	RunE:              runAdd,
 }
 
 func init() {
-	importCmd.Flags().StringVarP(&flagImportAs, "as", "a", "", "Name for the manifest entry (default: spec name)")
-	importCmd.Flags().StringVar(&flagImportDest, "dest", "", "Install destination (default: derived from the spec)")
-	importCmd.Flags().StringVar(&flagImportVersion, "version", "", `Version to pin (default: the recipe's default_version, or "latest" when it has none)`)
-	importCmd.Flags().BoolVarP(&flagImportWrite, "write", "w", false, "Add the entry to the manifest instead of printing it")
-	importCmd.Flags().BoolVarP(&flagImportForce, "force", "f", false, "Overwrite an existing entry (requires --write)")
-	rootCmd.AddCommand(importCmd)
+	addCmd.Flags().StringVarP(&flagAddAs, "as", "a", "", "Name for the manifest entry (default: spec name)")
+	addCmd.Flags().StringVar(&flagAddDest, "dest", "", "Install destination (default: derived from the spec)")
+	addCmd.Flags().StringVar(&flagAddVersion, "version", "", `Version to pin (default: the recipe's default_version, or "latest" when it has none)`)
+	addCmd.Flags().BoolVarP(&flagAddWrite, "write", "w", false, "Add the entry to the manifest instead of printing it")
+	addCmd.Flags().BoolVarP(&flagAddForce, "force", "f", false, "Overwrite an existing entry (requires --write)")
+	rootCmd.AddCommand(addCmd)
 }
 
-func runImport(cmd *cobra.Command, args []string) error {
+func runAdd(cmd *cobra.Command, args []string) error {
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
@@ -59,8 +61,8 @@ func runImport(cmd *cobra.Command, args []string) error {
 	}
 
 	key := defName
-	if flagImportAs != "" {
-		key = flagImportAs
+	if flagAddAs != "" {
+		key = flagAddAs
 	}
 	if !validAppKey(key) {
 		return fmt.Errorf("invalid app name %q: use only letters, digits, '-' or '_'", key)
@@ -71,11 +73,11 @@ func runImport(cmd *cobra.Command, args []string) error {
 	// Writing the concrete default_version makes the manifest self-documenting;
 	// the user explicitly opts into "latest" for live resolution.
 	ver := defaultImportVersion(spec)
-	if flagImportVersion != "" {
-		ver = flagImportVersion
+	if flagAddVersion != "" {
+		ver = flagAddVersion
 	}
 
-	dest := flagImportDest
+	dest := flagAddDest
 	if dest == "" {
 		dest = config.DefaultDest(spec, key, cfg.Defaults)
 	}
@@ -94,7 +96,7 @@ func runImport(cmd *cobra.Command, args []string) error {
 
 	block := renderAppEntryTOML(key, entry)
 
-	if !flagImportWrite {
+	if !flagAddWrite {
 		if ui.Global.JSON {
 			if err := ui.PrintJSON(map[string]any{"app": key, "entry": entry}); err != nil {
 				return err
@@ -108,14 +110,14 @@ func runImport(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	if _, exists := cfg.Apps[key]; exists && !flagImportForce {
+	if _, exists := cfg.Apps[key]; exists && !flagAddForce {
 		return hintError{
 			msg:  fmt.Sprintf("app %q already exists in the manifest", key),
 			hint: "use --force to overwrite, or choose another name with --as",
 		}
 	}
 
-	path, err := config.WriteManifestEntry(key, block, flagImportForce)
+	path, err := config.WriteManifestEntry(key, block, flagAddForce)
 	if err != nil {
 		return fmt.Errorf("write manifest entry: %w", err)
 	}

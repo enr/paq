@@ -28,7 +28,7 @@ var jsonCapableCommands = map[string]bool{
 	"paq registry status": true,
 	"paq info":            true,
 	"paq config show":     true,
-	"paq import":          true,
+	"paq add":             true,
 	"paq search":          true,
 	"paq outdated":        true,
 	"paq audit":           true,
@@ -103,7 +103,24 @@ func Execute() {
 	}
 }
 
+// Groups of commands in the help.
+const (
+	groupDaily       = "daily"
+	groupManifest    = "manifest"
+	groupRegistry    = "registry"
+	groupMaintenance = "maintenance"
+)
+
 func init() {
+	rootCmd.AddGroup(
+		&cobra.Group{ID: groupDaily, Title: "Everyday Commands:"},
+		&cobra.Group{ID: groupManifest, Title: "Manifest and Lockfile Commands:"},
+		&cobra.Group{ID: groupRegistry, Title: "Registry Commands:"},
+		&cobra.Group{ID: groupMaintenance, Title: "Maintenance Commands:"},
+	)
+	rootCmd.SetHelpCommandGroupID(groupMaintenance)
+	rootCmd.SetCompletionCommandGroupID(groupMaintenance)
+
 	rootCmd.PersistentFlags().BoolVar(&flagNoColor, "no-color", false, "Disable color output")
 	rootCmd.PersistentFlags().BoolVarP(&flagJSON, "json", "j", false, "Output as JSON")
 	rootCmd.PersistentFlags().BoolVarP(&flagQuiet, "quiet", "q", false, "Suppress non-essential output")

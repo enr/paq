@@ -18,6 +18,7 @@ import (
 
 var upgradeCmd = &cobra.Command{
 	Use:     "upgrade [app...]",
+	GroupID: groupDaily,
 	Aliases: []string{"up", "u"},
 	Short:   "Upgrade installed tools to a newer version",
 	Long: "Upgrade a tool (or all tools tracked in the manifest) pinned to \"latest\" " +

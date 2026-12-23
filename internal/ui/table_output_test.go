@@ -235,7 +235,7 @@ func TestPrintInfoDetailJSON(t *testing.T) {
 	spec := config.Spec{Backend: "github", Repo: "BurntSushi/ripgrep"}
 	app := config.AppEntry{Version: "14.0.0"}
 	out, _ := withGlobal(t, Config{JSON: true}, func() {
-		PrintInfoDetail("rg", spec, app, nil, "", template.Vars{})
+		PrintInfoDetail("rg", spec, app, true, nil, "", template.Vars{})
 	})
 
 	if !strings.Contains(out, `"name": "rg"`) || !strings.Contains(out, `"Backend": "github"`) {
@@ -247,7 +247,7 @@ func TestPrintInfoDetailPlainNotInstalled(t *testing.T) {
 	spec := config.Spec{Backend: "github", Repo: "BurntSushi/ripgrep", Asset: "rg-{{version}}.tar.gz"}
 	app := config.AppEntry{Use: "rg", Version: "latest"}
 	out, _ := withGlobal(t, Config{}, func() {
-		PrintInfoDetail("rg", spec, app, nil, "", template.Vars{})
+		PrintInfoDetail("rg", spec, app, true, nil, "", template.Vars{})
 	})
 
 	for _, want := range []string{"App:", "rg", "Backend:", "github", "(not installed)"} {
@@ -269,7 +269,7 @@ func TestPrintInfoDetailPlainInstalledAndLocked(t *testing.T) {
 	}
 	vars := template.Vars{Version: "14.0.0", Arch: "amd64"}
 	out, _ := withGlobal(t, Config{}, func() {
-		PrintInfoDetail("rg", spec, app, installed, "14.0.0", vars)
+		PrintInfoDetail("rg", spec, app, true, installed, "14.0.0", vars)
 	})
 
 	for _, want := range []string{"Locked ver:", "14.0.0 (paq.lock.toml)", "rg-14.0.0-amd64.tar.gz", "rg → rg", "Installed ver:", "binaries"} {

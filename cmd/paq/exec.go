@@ -13,8 +13,9 @@ import (
 )
 
 var execCmd = &cobra.Command{
-	Use:   "exec <app[@version]>... -- <command> [args...]",
-	Short: "Run a command with installed tools first on PATH",
+	Use:     "exec <app[@version]>... -- <command> [args...]",
+	GroupID: groupDaily,
+	Short:   "Run a command with installed tools first on PATH",
 	Long: "Run a command with the bin directories of the given installed tools first on PATH, " +
 		"without changing your shell's PATH. Useful for project-local tools (`paq --local exec`), " +
 		"for a specific version when several are installed, and in CI or agent sessions. " +

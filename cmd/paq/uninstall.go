@@ -30,6 +30,7 @@ var uninstallIsTTY = ui.IsTTY
 
 var uninstallCmd = &cobra.Command{
 	Use:     "uninstall <app[@version]>...",
+	GroupID: groupDaily,
 	Aliases: []string{"rm", "remove"},
 	Short:   "Uninstall one or more tools (use app@version to disambiguate multiple versions)",
 	Long: "Remove one or more installed tools: deletes the files they own and drops their " +
