@@ -1,4 +1,6 @@
 [delta]
+description = "Syntax-highlighting pager for git and diff output"
+homepage = "https://github.com/dandavison/delta"
 backend = "github"
 audit = { source = "osv", ecosystem = "crates.io", package = "git-delta" }
 repo = "dandavison/delta"

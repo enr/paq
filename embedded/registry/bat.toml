@@ -1,4 +1,6 @@
 [bat]
+description = "cat clone with syntax highlighting and Git integration"
+homepage = "https://github.com/sharkdp/bat"
 backend = "github"
 audit = { source = "osv", ecosystem = "crates.io", package = "bat" }
 repo = "sharkdp/bat"

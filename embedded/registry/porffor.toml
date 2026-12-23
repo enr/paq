@@ -2,6 +2,8 @@
 # the version itself, e.g. version = "alpha-13". No checksums are published.
 
 [porffor]
+description = "Ahead-of-time JavaScript compiler"
+homepage = "https://porffor.dev"
 backend = "github"
 repo = "CanadaHonk/porffor"
 tag = "{{version}}"

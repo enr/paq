@@ -2,6 +2,8 @@
 # binary, so the recipe uses "binaries" (with no "from") and no "archive".
 
 [jq]
+description = "Command line JSON processor"
+homepage = "https://jqlang.org"
 backend = "github"
 repo = "jqlang/jq"
 tag = "jq-{{version}}"  # jq tags are "jq-1.8.2", not "v1.8.2"

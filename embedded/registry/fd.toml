@@ -1,4 +1,6 @@
 [fd]
+description = "Fast, user-friendly alternative to find"
+homepage = "https://github.com/sharkdp/fd"
 backend = "github"
 audit = { source = "osv", ecosystem = "crates.io", package = "fd-find" }
 repo = "sharkdp/fd"

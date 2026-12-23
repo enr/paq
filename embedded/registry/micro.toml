@@ -3,6 +3,8 @@
 # that suffix, dash included.
 
 [micro]
+description = "Modern, intuitive terminal text editor"
+homepage = "https://micro-editor.github.io"
 backend = "github"
 audit = { source = "osv", ecosystem = "Go", package = "github.com/zyedidia/micro/v2" }
 repo = "micro-editor/micro"

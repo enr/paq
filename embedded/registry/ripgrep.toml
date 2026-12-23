@@ -1,4 +1,6 @@
 [ripgrep]
+description = "Fast recursive text search, a grep alternative"
+homepage = "https://github.com/BurntSushi/ripgrep"
 backend = "github"
 audit = { source = "osv", ecosystem = "crates.io", package = "ripgrep" }
 repo = "BurntSushi/ripgrep"

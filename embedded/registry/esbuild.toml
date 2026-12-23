@@ -1,6 +1,8 @@
 # esbuild ships its binaries only through npm: one package per platform
 # (@esbuild/linux-x64, ...), chosen from the optionalDependencies of "esbuild".
 [esbuild]
+description = "Fast JavaScript bundler and minifier"
+homepage = "https://esbuild.github.io"
 backend = "npm"
 package = "esbuild"
 archive = "tar.gz"

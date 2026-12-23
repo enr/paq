@@ -1,4 +1,6 @@
 [bun]
+description = "JavaScript runtime, bundler and package manager"
+homepage = "https://bun.sh"
 backend = "github"
 repo = "oven-sh/bun"
 tag = "bun-v{{version}}"

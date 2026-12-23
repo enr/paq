@@ -304,7 +304,7 @@ paq never prunes the cache: delete the directory to clear it.
 | `paq which <app[@version]>` | | Print the installed path(s) of a tool |
 | `paq exec <app[@version]>... -- <command>` | | Run a command with installed tools first on `PATH` |
 | `paq info <app>` | | Show definition and install state for a manifest app |
-| `paq search [query]` | `s` | Search the registry for tool definitions by name or by the executable they install (`paq search rg`); lists them all with no query |
+| `paq search [query]` | `s` | Search the registry for tool definitions by name, by the executable they install (`paq search rg`) or by the words of their description (`paq search json`); lists them all with no query |
 | `paq registry list [query]` | `reg` | List tool definitions in the registry, with their source (`paq reg ls` also works) |
 | `paq registry show <name>` | `reg` | Show details of a single registry definition |
 | `paq registry status` | `reg` | Show the embedded vs external registry state and overrides |
@@ -810,6 +810,8 @@ A recipe for a GitHub-hosted tool:
 
 ```toml
 [specs.mytool]
+description = "What the tool does, in a few words"   # optional, like homepage
+homepage = "https://example.com/mytool"
 backend = "github"
 repo = "owner/mytool"
 asset = "mytool-{{version}}-{{rust_target}}.tar.gz"

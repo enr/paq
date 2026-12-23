@@ -1,4 +1,6 @@
 [runp]
+description = "Start and manage processes, containers and SSH tunnels"
+homepage = "https://enr.github.io/runp/"
 backend = "github"
 repo = "enr/runp"
 asset = "runp-{{version}}_{{os}}_{{arch}}.zip"

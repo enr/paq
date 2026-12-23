@@ -2,6 +2,8 @@
 # binary, so the recipe uses "binaries" (with no "from") and no "archive".
 
 [yq]
+description = "Command line YAML, JSON and XML processor"
+homepage = "https://mikefarah.gitbook.io/yq/"
 backend = "github"
 audit = { source = "osv", ecosystem = "Go", package = "github.com/mikefarah/yq/v4" }
 repo = "mikefarah/yq"

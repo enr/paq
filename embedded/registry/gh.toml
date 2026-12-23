@@ -1,4 +1,6 @@
 [gh]
+description = "GitHub command line tool"
+homepage = "https://cli.github.com"
 backend = "github"
 audit = { source = "osv", ecosystem = "Go", package = "github.com/cli/cli/v2" }
 repo = "cli/cli"

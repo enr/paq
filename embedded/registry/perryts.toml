@@ -6,6 +6,8 @@
 # directory, with bin/perry linked into the bin dir.
 
 [perryts]
+description = "Native TypeScript compiler"
+homepage = "https://perryts.com"
 backend = "npm"
 package = "@perryts/perry"
 archive = "tar.gz"

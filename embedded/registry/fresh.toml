@@ -1,4 +1,6 @@
 [fresh]
+description = "Terminal text editor with zero configuration"
+homepage = "https://getfresh.dev"
 backend = "github"
 repo = "sinelaw/fresh"
 asset = "fresh-editor-{{rust_target}}.tar.xz"

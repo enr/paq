@@ -1,6 +1,8 @@
 # Installed from npm: one package per platform (@biomejs/cli-linux-x64, ...,
 # plus -musl builds), chosen from the optionalDependencies of @biomejs/biome.
 [biome]
+description = "Formatter and linter for JavaScript, TypeScript and CSS"
+homepage = "https://biomejs.dev"
 backend = "npm"
 package = "@biomejs/biome"
 archive = "tar.gz"

@@ -117,6 +117,9 @@ type RegistryEntry struct {
 	Backend string `json:"backend"`
 	Repo    string `json:"repo"`
 	Source  string `json:"source"` // embedded, registry or user
+	// Description and Homepage are empty for a recipe that sets none.
+	Description string `json:"description,omitempty"`
+	Homepage    string `json:"homepage,omitempty"`
 }
 
 // PrintAvailableTable prints the table of specs available in the embedded registry.
@@ -132,37 +135,39 @@ func PrintAvailableTable(entries []RegistryEntry) error {
 		return s
 	}
 
-	headers := []string{"NAME", "BACKEND", "SOURCE"}
+	headers := []string{"NAME", "BACKEND", "SOURCE", "REPO"}
 	rows := make([][]string, len(entries))
 	for i, r := range entries {
-		rows[i] = []string{r.Name, cell(r.Backend), cell(r.Source)}
+		rows[i] = []string{r.Name, cell(r.Backend), cell(r.Source), cell(r.Repo)}
 	}
 	w := colWidths(headers, rows)
 
 	if !IsColorEnabled() {
-		fmtStr := fmt.Sprintf("%%-%ds %%-%ds %%-%ds %%s\n", w[0], w[1], w[2])
-		fmt.Printf(fmtStr, headers[0], headers[1], headers[2], "REPO")
-		fmt.Printf(fmtStr, strings.Repeat("-", w[0]), strings.Repeat("-", w[1]), strings.Repeat("-", w[2]), "----")
+		fmtStr := fmt.Sprintf("%%-%ds %%-%ds %%-%ds %%-%ds %%s\n", w[0], w[1], w[2], w[3])
+		fmt.Printf(fmtStr, headers[0], headers[1], headers[2], headers[3], "DESCRIPTION")
+		fmt.Printf(fmtStr, strings.Repeat("-", w[0]), strings.Repeat("-", w[1]), strings.Repeat("-", w[2]), strings.Repeat("-", w[3]), "-----------")
 		for _, r := range entries {
-			fmt.Printf(fmtStr, r.Name, cell(r.Backend), cell(r.Source), cell(r.Repo))
+			fmt.Printf(fmtStr, r.Name, cell(r.Backend), cell(r.Source), cell(r.Repo), cell(r.Description))
 		}
 		return nil
 	}
 
-	header := fmt.Sprintf("%s  %s  %s  %s",
+	header := fmt.Sprintf("%s  %s  %s  %s  %s",
 		headerStyle.Width(w[0]).Render(headers[0]),
 		headerStyle.Width(w[1]).Render(headers[1]),
 		headerStyle.Width(w[2]).Render(headers[2]),
-		headerStyle.Render("REPO"),
+		headerStyle.Width(w[3]).Render(headers[3]),
+		headerStyle.Render("DESCRIPTION"),
 	)
 	fmt.Println(header)
 
 	for _, r := range entries {
-		row := fmt.Sprintf("%s  %s  %s  %s",
+		row := fmt.Sprintf("%s  %s  %s  %s  %s",
 			nameStyle.Width(w[0]).Render(r.Name),
 			dimStyle.Width(w[1]).Render(cell(r.Backend)),
 			dimStyle.Width(w[2]).Render(cell(r.Source)),
-			dimStyle.Render(cell(r.Repo)),
+			dimStyle.Width(w[3]).Render(cell(r.Repo)),
+			cell(r.Description),
 		)
 		fmt.Println(row)
 	}
@@ -540,6 +545,8 @@ func PrintInfoDetail(name string, spec config.Spec, app config.AppEntry, install
 	render("Dest", app.Dest)
 	fmt.Println()
 	render("Spec", app.Use)
+	render("Description", spec.Description)
+	render("Homepage", spec.Homepage)
 	render("Origin", spec.Origin)
 	render("Backend", spec.Backend)
 	render("Repo", spec.Repo)
@@ -648,6 +655,8 @@ func PrintSpecDetail(name string, spec config.Spec) error {
 
 	fmt.Println()
 	render("Spec", name)
+	render("Description", spec.Description)
+	render("Homepage", spec.Homepage)
 	render("Origin", spec.Origin)
 	render("Backend", spec.Backend)
 	render("Repo", spec.Repo)

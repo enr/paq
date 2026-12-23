@@ -1,4 +1,6 @@
 [rclone]
+description = "Sync files with cloud storage"
+homepage = "https://rclone.org"
 backend = "github"
 audit = { source = "osv", ecosystem = "Go", package = "github.com/rclone/rclone" }
 repo = "rclone/rclone"

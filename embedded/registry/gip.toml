@@ -1,4 +1,6 @@
 [gip]
+description = "Run Git commands in parallel on a set of repositories"
+homepage = "https://enr.github.io/gip/"
 backend = "github"
 repo = "enr/gip"
 asset = "gip-{{version}}_{{os}}_{{arch}}.zip"
