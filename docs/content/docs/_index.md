@@ -497,16 +497,24 @@ paq exits with code `3` when at least one installed version is vulnerable, so
 
 Use `app@version` to disambiguate when multiple versions are installed.
 
+Uninstalling a tool also removes its entry from the manifest and from
+`paq.lock.toml`, so the next `paq install` does not bring it back; pass
+`--no-save` to keep them. The entries stay as long as another version of the
+tool is installed. An entry paq cannot cut out safely (an inline table, say)
+is left alone and reported as an error, after the tool is uninstalled.
+
 ```bash
 paq uninstall rg
 paq uninstall rg bat          # remove several tools at once
 paq uninstall node@18.20.0
 paq uninstall rg --dry-run    # show what would be removed
+paq uninstall rg --no-save    # keep its manifest entry
 ```
 
 | Flag | Description |
 |------|-------------|
 | `--dry-run` | Show what would be removed without removing anything |
+| `--no-save` | Keep the tool's entries in the manifest and in `paq.lock.toml` |
 | `-y`, `--yes` | Skip the confirmation prompt (required in non-interactive sessions and with `--json`) |
 
 Directories the tool created on its own outside its destination (a recipe's

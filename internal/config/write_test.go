@@ -172,3 +172,48 @@ func TestSetManifestAppVersionInlineTableFails(t *testing.T) {
 		t.Errorf("manifest was modified:\n%s", data)
 	}
 }
+
+func TestRemoveManifestEntry(t *testing.T) {
+	const bat = "[apps.bat]\nuse = \"bat\"\n"
+	const hugo = "[apps.hugo]\nuse = \"hugo\"\n"
+	cases := []struct{ name, in, want string }{
+		{"middle", bat + "\n" + rgBlock + "\n" + hugo, bat + "\n" + hugo},
+		{"last", bat + "\n" + rgBlock, bat},
+		{"only", rgBlock, ""},
+		{"comment of the next table is kept", rgBlock + "\n# Site generators\n" + hugo, "# Site generators\n" + hugo},
+		{"comment inside the table goes", "[apps.rg]\nuse = \"ripgrep\"\n# dest = \"~/bin/rg\"\n\n" + hugo, hugo},
+		{"user comment above the table is kept", "# mine\n[apps.rg]\nuse = \"ripgrep\"\n", "# mine\n"},
+		{"headers with comments and quotes", "[apps.\"rg\"] # search\nuse = \"ripgrep\"\n\n[apps.hugo] # site\nuse = \"hugo\"\n", "[apps.hugo] # site\nuse = \"hugo\"\n"},
+		{"subtables", "[apps.rg]\nuse = \"ripgrep\"\n[apps.rg.os]\nlinux = \"l\"\n\n" + hugo, hugo},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			withConfigHome(t, dir)
+			manifest := filepath.Join(dir, "paq", "config.toml")
+			os.MkdirAll(filepath.Dir(manifest), 0755)
+			os.WriteFile(manifest, []byte(c.in), 0644)
+			if _, err := RemoveManifestEntry("rg"); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := os.ReadFile(manifest); string(got) != c.want {
+				t.Errorf("manifest = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestRemoveManifestEntryInlineTableFails(t *testing.T) {
+	dir := t.TempDir()
+	withConfigHome(t, dir)
+	manifest := filepath.Join(dir, "paq", "config.toml")
+	os.MkdirAll(filepath.Dir(manifest), 0755)
+	const content = "[apps]\nrg = { use = \"ripgrep\" }\n"
+	os.WriteFile(manifest, []byte(content), 0644)
+	if _, err := RemoveManifestEntry("rg"); err == nil || !strings.Contains(err.Error(), "by hand") {
+		t.Errorf("err = %v, want a request to edit by hand", err)
+	}
+	if got, _ := os.ReadFile(manifest); string(got) != content {
+		t.Errorf("manifest changed: %q", got)
+	}
+}

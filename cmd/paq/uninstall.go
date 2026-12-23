@@ -2,13 +2,16 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/enr/paq/internal/config"
 	"github.com/enr/paq/internal/state"
 	"github.com/enr/paq/internal/ui"
 	"github.com/spf13/cobra"
@@ -17,6 +20,7 @@ import (
 var (
 	flagUninstallDryRun bool
 	flagUninstallYes    bool
+	flagUninstallNoSave bool
 )
 
 // uninstallIsTTY reports whether stdout is an interactive terminal. It is a
@@ -32,9 +36,12 @@ var uninstallCmd = &cobra.Command{
 		"state record. Prompts for confirmation unless --yes is given; a non-interactive " +
 		"session (no TTY on stdout) must pass --yes instead. A path still owned by another " +
 		"installed version is left in place. Use app@version to pick one when multiple " +
-		"versions of the same tool are installed.",
+		"versions of the same tool are installed. " +
+		"Once no version of a tool is left, its entries in the manifest and in paq.lock.toml " +
+		"are removed too, unless --no-save is given.",
 	Example: `  paq uninstall rg
   paq uninstall rg bat      # uninstall multiple tools
+  paq uninstall rg --no-save  # keep it in the manifest
   paq uninstall rg@14.0.0   # disambiguate when multiple versions are installed
   paq uninstall rg --dry-run`,
 	Args:              cobra.MinimumNArgs(1),
@@ -45,6 +52,7 @@ var uninstallCmd = &cobra.Command{
 func init() {
 	uninstallCmd.Flags().BoolVar(&flagUninstallDryRun, "dry-run", false, "Show what would be removed without removing anything")
 	uninstallCmd.Flags().BoolVarP(&flagUninstallYes, "yes", "y", false, "Skip confirmation prompt (required in non-interactive sessions)")
+	uninstallCmd.Flags().BoolVar(&flagUninstallNoSave, "no-save", false, "Keep the tool's entry in the manifest (a later 'paq install' reinstalls it)")
 	rootCmd.AddCommand(uninstallCmd)
 }
 
@@ -71,8 +79,23 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 		names = append(names, appTargets[0].Name)
 	}
 
+	// Loaded before removing anything: a manifest that can't be read couldn't
+	// be updated afterwards either.
+	manifestApps := map[string]config.AppEntry{}
+	if !flagUninstallNoSave {
+		userCfg, err := config.LoadUserConfig()
+		if err != nil {
+			return hintError{
+				msg:  err.Error(),
+				hint: "fix the manifest, or pass --no-save to uninstall without updating it",
+			}
+		}
+		manifestApps = userCfg.Apps
+	}
+
 	if flagUninstallDryRun {
 		printUninstallTargets("dry-run: would remove:", targets)
+		printManifestRemovals(manifestRemovals(st, targets, manifestApps))
 		results := uninstallResults(targets, "would_uninstall")
 		reportExternalDirs(st, targets, results)
 		return printResults(results)
@@ -87,6 +110,7 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 			return usageError{"refusing to uninstall without confirmation in a non-interactive session: pass --yes"}
 		}
 		printUninstallTargets("This will remove:", targets)
+		printManifestRemovals(manifestRemovals(st, targets, manifestApps))
 		if !confirmYesNo(os.Stdin, "Continue?") {
 			ui.Step("aborted")
 			return nil
@@ -105,6 +129,7 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 	// app left pointing at the same folder): removing one must not wipe the
 	// files the other still owns.
 	results := uninstallResults(targets, "uninstalled")
+	var fromManifest []string
 	if err := state.Update(func(st *state.State) error {
 		reportExternalDirs(st, targets, results)
 		keep := survivingPaths(st, targets)
@@ -115,6 +140,7 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 			}
 			st.Delete(rec.Name, rec.Version)
 		}
+		fromManifest = manifestRemovals(st, targets, manifestApps)
 		return nil
 	}); err != nil {
 		return err
@@ -126,7 +152,62 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 			ui.Warn("%s left data outside its install dir: %s (%s); paq does not remove it, delete it by hand if no longer needed", r.Name, d, dirSize(d))
 		}
 	}
-	return printResults(results)
+	manifestErr := removeFromManifest(fromManifest)
+	if err := printResults(results); err != nil {
+		return err
+	}
+	return manifestErr
+}
+
+// manifestRemovals returns, in order and without duplicates, the apps among
+// targets that are in the manifest and of which no version stays installed
+// once targets are gone: while another one is left, the entry stays.
+func manifestRemovals(st *state.State, targets []state.InstalledApp, apps map[string]config.AppEntry) []string {
+	kept := make(map[string]bool)
+	for _, rec := range st.Packages {
+		if !slices.ContainsFunc(targets, func(t state.InstalledApp) bool {
+			return t.Name == rec.Name && t.Version == rec.Version
+		}) {
+			kept[rec.Name] = true
+		}
+	}
+	var names []string
+	for _, t := range targets {
+		if _, ok := apps[t.Name]; ok && !kept[t.Name] && !slices.Contains(names, t.Name) {
+			names = append(names, t.Name)
+		}
+	}
+	return names
+}
+
+// printManifestRemovals lists the manifest entries an uninstall is going to
+// remove. Shared by --dry-run and the confirmation prompt.
+func printManifestRemovals(names []string) {
+	path, err := config.UserManifestPath()
+	if err != nil {
+		return
+	}
+	for _, name := range names {
+		ui.Step("  [apps.%s] from %s", name, path)
+	}
+}
+
+// removeFromManifest drops the manifest and lockfile entries of the
+// uninstalled apps. The tools are already gone at this point, so a failure on
+// one doesn't stop the others.
+func removeFromManifest(names []string) error {
+	var errs []error
+	for _, name := range names {
+		path, err := config.RemoveManifestEntry(name)
+		if err == nil {
+			ui.OK("removed %s from %s", name, path)
+			_, err = config.DeleteLockEntry(name)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s is uninstalled, but updating the manifest failed: %w", name, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // reportExternalDirs fills each result with the external dirs of its target
