@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/enr/paq/internal/state"
 	"github.com/spf13/cobra"
@@ -33,8 +32,8 @@ func init() {
 	rootCmd.AddCommand(execCmd)
 }
 
-// childExitError carries the exit code of the command run by `paq exec`, so
-// paq exits with it without reporting an error of its own.
+// childExitError carries the exit code of the command run by `paq exec` on
+// Windows, so paq exits with it without reporting an error of its own.
 type childExitError struct{ code int }
 
 func (e childExitError) Error() string { return fmt.Sprintf("command exited with status %d", e.code) }
@@ -59,25 +58,27 @@ func runExec(cmd *cobra.Command, args []string) error {
 		dirs = append(dirs, execBinDir(rec))
 	}
 
-	// Set on paq's own environment too: exec.Command resolves the command
+	// Set on paq's own environment too: exec.LookPath resolves the command
 	// against this process's PATH.
 	path := strings.Join(append(dirs, os.Getenv("PATH")), string(os.PathListSeparator))
 	if err := os.Setenv("PATH", path); err != nil {
 		return err
 	}
-	child := exec.Command(command[0], command[1:]...)
-	if errors.Is(child.Err, exec.ErrNotFound) {
+	bin, err := exec.LookPath(command[0])
+	if errors.Is(err, exec.ErrNotFound) {
 		return hintError{
 			msg:  fmt.Sprintf("command %q not found", command[0]),
 			hint: fmt.Sprintf("the tools' executables are in %s", strings.Join(dirs, ", ")),
 		}
 	}
-	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := child.Run(); err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return childExitError{code: childExitCode(exitErr)}
-		}
+	if err != nil {
+		return fmt.Errorf("run %s: %w", command[0], err)
+	}
+	// Interrupted while still starting: the command would never know.
+	if err := cmd.Context().Err(); err != nil {
+		return err
+	}
+	if err := runCommand(bin, command); err != nil {
 		return fmt.Errorf("run %s: %w", command[0], err)
 	}
 	return nil
@@ -134,14 +135,4 @@ func execBinDir(rec state.InstalledApp) string {
 		}
 	}
 	return rec.Dest
-}
-
-// childExitCode is the exit code to report for a failed command: its own, or
-// 128 + the signal number when a signal killed it, as shells do (ExitCode
-// is -1 then).
-func childExitCode(exitErr *exec.ExitError) int {
-	if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		return 128 + int(ws.Signal())
-	}
-	return exitErr.ExitCode()
 }
