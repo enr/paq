@@ -15,6 +15,7 @@ import (
 	"github.com/enr/paq/internal/config"
 	"github.com/enr/paq/internal/install"
 	"github.com/enr/paq/internal/state"
+	"github.com/enr/paq/internal/ui"
 	"github.com/enr/paq/internal/version"
 )
 
@@ -409,6 +410,59 @@ func TestUpgradeAppIgnoresTheLockfile(t *testing.T) {
 	}
 	if !bytes.Equal(data, newBinary) {
 		t.Errorf("installed content = %q, want %q (upgrade must ignore the stale lock)", data, newBinary)
+	}
+}
+
+// TestUpgradeAppDoesNotDowngrade verifies that an installed version newer than
+// the resolved latest (e.g. a release taken with --min-age 0h, still too young
+// for the default minimum age) is kept.
+func TestUpgradeAppDoesNotDowngrade(t *testing.T) {
+	withStateHome(t, t.TempDir())
+	withConfigHome(t, t.TempDir())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/latest.json" {
+			t.Errorf("unexpected download of %s", r.URL.Path)
+		}
+		w.Write([]byte(`{"version":"2.9.0"}`))
+	}))
+	defer srv.Close()
+
+	cfg := &config.Config{
+		Apps: map[string]config.AppEntry{
+			"tool": {Use: "tool", Version: "latest", Dest: t.TempDir()},
+		},
+		Specs: map[string]config.Spec{
+			"tool": {
+				Backend:        "url",
+				Source:         srv.URL + "/tool-{{version}}",
+				Binaries:       []config.Binary{{To: "tool"}},
+				LatestStrategy: "json",
+				LatestURL:      srv.URL + "/latest.json",
+				LatestJSON:     "version",
+			},
+		},
+	}
+	if err := state.Update(func(st *state.State) error {
+		st.Set(state.InstalledApp{Name: "tool", Version: "2.10.0"})
+		return nil
+	}); err != nil {
+		t.Fatalf("seed state: %v", err)
+	}
+
+	var res ui.ActionResult
+	if err := upgradeApp(context.Background(), cfg, "tool", &install.Hooks{}, nil, &res); err != nil {
+		t.Fatalf("upgradeApp: %v", err)
+	}
+	if res.Status != "up_to_date" || res.Version != "2.10.0" {
+		t.Errorf("result = %+v, want up_to_date at 2.10.0", res)
+	}
+	st, err := state.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.ByName("tool"); len(got) != 1 || got[0].Version != "2.10.0" {
+		t.Errorf("state = %+v, want only 2.10.0", got)
 	}
 }
 

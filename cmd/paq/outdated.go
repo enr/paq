@@ -156,7 +156,7 @@ func checkOutdated(ctx context.Context, cfg *config.Config, st *state.State, nam
 // evaluateOutdated decides whether name has something to report given its
 // installed records, the resolved latest version and the newest release held
 // back by minimum_release_age (pending, may be nil): outdated means none of
-// the installed versions match latest; a pending release is reported (even
+// the installed versions is latest or newer; a pending release is reported (even
 // when not outdated) unless it is itself installed, e.g. via --min-age. Kept
 // separate from checkOutdated (which does the network I/O to resolve latest)
 // so the selection logic itself is unit-testable without a real version
@@ -166,7 +166,7 @@ func evaluateOutdated(name string, installed []state.InstalledApp, latest string
 	outdated := true
 	for i, rec := range installed {
 		installedVersions[i] = rec.Version
-		if rec.Version == latest {
+		if rec.Version == latest || version.Compare(rec.Version, latest) > 0 {
 			outdated = false
 		}
 		if pending != nil && rec.Version == pending.Version {
