@@ -29,7 +29,7 @@ func TestSearchMatchesDescriptionWords(t *testing.T) {
 	doctorEnv(t, "")
 	search := func(query string) map[string]ui.RegistryEntry {
 		out := withJSON(t, func() {
-			if err := listDefinitions(query); err != nil {
+			if _, err := listDefinitions(query); err != nil {
 				t.Fatal(err)
 			}
 		})

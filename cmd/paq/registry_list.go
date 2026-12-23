@@ -28,7 +28,8 @@ func runRegistryList(cmd *cobra.Command, args []string) error {
 	if len(args) == 1 {
 		query = args[0]
 	}
-	return listDefinitions(query)
+	_, err := listDefinitions(query)
+	return err
 }
 
 // describedBy reports whether every word of query starts a word of the spec's
@@ -47,11 +48,12 @@ func describedBy(spec config.Spec, query string) bool {
 }
 
 // listDefinitions prints the registry definitions, filtered by query, if not
-// empty: a substring of the name, an executable or words of the description. Shared by "registry list" and "search".
-func listDefinitions(query string) error {
+// empty: a substring of the name, an executable or words of the description. It
+// returns how many it found. Shared by "registry list" and "search".
+func listDefinitions(query string) (found int, err error) {
 	cfg, err := loadConfig()
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	q := strings.ToLower(query)
@@ -78,12 +80,12 @@ func listDefinitions(query string) error {
 		} else {
 			ui.Notice("No tool definitions in the registry.")
 		}
-		return nil
+		return 0, nil
 	}
 
 	sort.Slice(rows, func(i, j int) bool {
 		return rows[i].Name < rows[j].Name
 	})
 
-	return ui.PrintAvailableTable(rows)
+	return len(rows), ui.PrintAvailableTable(rows)
 }

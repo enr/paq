@@ -17,6 +17,7 @@ import (
 	"github.com/enr/paq/internal/config"
 	"github.com/enr/paq/internal/install"
 	"github.com/enr/paq/internal/registry"
+	"github.com/enr/paq/internal/state"
 	"github.com/enr/paq/internal/ui"
 	"github.com/enr/paq/internal/verify"
 	"github.com/spf13/cobra"
@@ -67,6 +68,36 @@ func init() {
 }
 
 func runInstall(cmd *cobra.Command, args []string) error {
+	first := nothingInstalled()
+	err := installTools(cmd, args)
+	if first && !nothingInstalled() {
+		warnBinDirNotInPath()
+	}
+	return err
+}
+
+// nothingInstalled reports whether the state records no tool at all.
+func nothingInstalled() bool {
+	st, err := state.Load()
+	return err == nil && len(st.Packages) == 0
+}
+
+// warnBinDirNotInPath tells, after the very first install, that the shell will
+// not find the installed tools. Local mode keeps them off PATH by design.
+func warnBinDirNotInPath() {
+	userCfg, err := config.LoadUserConfig()
+	if err != nil || localMode() {
+		return
+	}
+	binDir, err := resolveBinDir(userCfg.Defaults)
+	if err != nil || inPath(binDir) {
+		return
+	}
+	ui.Warn("Bin dir %s is NOT in PATH: your shell will not find the tools installed there", binDir)
+	ui.Hint("%s", addToPathHint(binDir))
+}
+
+func installTools(cmd *cobra.Command, args []string) error {
 	cfg, err := loadConfig()
 	if err != nil {
 		return err

@@ -104,6 +104,19 @@ func OKField(label, value string) {
 	fmt.Fprintln(out, renderField(out, okStyle, "✓", label, value, ""))
 }
 
+// InfoField prints a diagnostic row "· key: value (note)" (gray) for something
+// neither wrong nor confirmed. Like OKField.
+func InfoField(label, value, note string) {
+	if Global.Quiet {
+		return
+	}
+	out := os.Stdout
+	if Global.JSON {
+		out = os.Stderr
+	}
+	fmt.Fprintln(out, renderField(out, infoStyle, "·", label, value, note))
+}
+
 // WarnField prints a diagnostic row "! key: value (note)" (yellow) to
 // stderr; the note is in gray and can be empty. Like Warn, not gated by --quiet.
 func WarnField(label, value, note string) {

@@ -366,9 +366,10 @@ func PrintAuditTable(entries []AuditEntry) error {
 // PrintConfigShow prints the evaluated user configuration path and its data:
 // the effective defaults (configured or built-in), the registry cache
 // location and installed snapshot (if any), and the declared apps.
+// pathSource is the flag or variable that chose path, or "default".
 // ext is the platform's executable extension, substituted for {{ext}} in the
 // apps' dest column.
-func PrintConfigShow(path string, exists bool, defaults config.Defaults, effBin, effOpt, ext string, apps map[string]config.AppEntry, registryCfg config.RegistrySettings, registryDir string, registryMeta *registry.Meta, registryOpenErr error) error {
+func PrintConfigShow(path, pathSource string, exists bool, defaults config.Defaults, effBin, effOpt, ext string, apps map[string]config.AppEntry, registryCfg config.RegistrySettings, registryDir string, registryMeta *registry.Meta, registryOpenErr error) error {
 	if Global.JSON {
 		cache := map[string]any{"dir": registryDir}
 		switch {
@@ -383,6 +384,7 @@ func PrintConfigShow(path string, exists bool, defaults config.Defaults, effBin,
 		}
 		out := map[string]any{
 			"path":               path,
+			"path_source":        pathSource,
 			"exists":             exists,
 			"defaults":           map[string]string{"bin": defaults.Bin, "opt": defaults.Opt},
 			"effective_defaults": map[string]string{"bin": effBin, "opt": effOpt},
@@ -430,11 +432,14 @@ func PrintConfigShow(path string, exists bool, defaults config.Defaults, effBin,
 	}
 
 	fmt.Println()
-	if exists {
-		render("Config", val(path))
-	} else {
-		render("Config", val(path)+" "+dim("(not found — using built-in defaults)"))
+	origin := "(from " + pathSource + ")"
+	if pathSource == "default" {
+		origin = "(default location)"
 	}
+	if !exists {
+		origin += " (not found — using built-in defaults)"
+	}
+	render("Config", val(path)+"  "+dim(origin))
 
 	fmt.Println()
 	section("Defaults")

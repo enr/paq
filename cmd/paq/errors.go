@@ -206,6 +206,10 @@ func statusHint(e *httperr.StatusError) string {
 	onGitHub := repo != ""
 	withToken := onGitHub && ghtoken.For(repo) != ""
 
+	// The request named a release, so the recipe works for other versions and
+	// the likely culprit of a 404 is the version.
+	namesRelease := strings.Contains(e.URL, "/releases/tags/") || strings.Contains(e.URL, "/releases/download/")
+
 	switch {
 	case onGitHub && e.Code == http.StatusUnauthorized:
 		return "GitHub rejected the token in use — it may be expired or revoked. " +
@@ -225,6 +229,14 @@ func statusHint(e *httperr.StatusError) string {
 	case onGitHub && e.Code == http.StatusForbidden:
 		return "GitHub refused the request, and not for a rate limit — a proxy or firewall may block api.github.com. " +
 			"Re-run with --debug to see the requests."
+
+	case e.Code == http.StatusNotFound && onGitHub && namesRelease:
+		hint := fmt.Sprintf("the version may not exist, or have no build for your platform — see https://github.com/%s/releases. "+
+			"If it is there, check the spec `repo` and `asset`; ", repo)
+		if withToken {
+			return hint + "for a private repository, also that the token can read the repository."
+		}
+		return hint + "if the repository is private, set the GITHUB_TOKEN environment variable."
 
 	// With a token, GitHub answers 404 (not 403) for a repo the token cannot
 	// read, so the token is as likely a culprit as the repo name.

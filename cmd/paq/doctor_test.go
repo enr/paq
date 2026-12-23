@@ -229,7 +229,7 @@ func TestRunDoctorCosignRow(t *testing.T) {
 		withCosign bool
 		wantStatus string
 	}{
-		{"missing", false, "warn"},
+		{"missing", false, "info"},
 		{"on PATH", true, "ok"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

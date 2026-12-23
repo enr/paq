@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/enr/paq/internal/config"
 	"github.com/enr/paq/internal/state"
 	"github.com/enr/paq/internal/ui"
 )
@@ -93,5 +96,125 @@ func TestOutdatedJSONReportsErrors(t *testing.T) {
 	out = captureStdout(t, func() { _ = runOutdated(cmdWithContext(), nil) })
 	if strings.Contains(out, "up to date") {
 		t.Errorf("output = %q, want no claim that everything is up to date", out)
+	}
+}
+
+func TestSimilarSpecsSuggestsTypos(t *testing.T) {
+	specs := map[string]config.Spec{"ripgrep": {}, "jq": {}, "gh": {}, "go": {}, "terraform": {}}
+	for query, want := range map[string][]string{
+		"ripgrpe":   {"ripgrep"}, // swapped letters
+		"terrafrom": {"terraform"},
+		"jqq":       {"jq"},
+		"gg":        nil, // too short to tell gh from go
+		"kubectl":   nil,
+	} {
+		if got := similarSpecs(specs, query); !slices.Equal(got, want) {
+			t.Errorf("similarSpecs(%q) = %v, want %v", query, got, want)
+		}
+	}
+}
+
+// Only the very first install warns that the bin dir is not on PATH.
+func TestFirstInstallWarnsAboutPATH(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("bin")) }))
+	defer srv.Close()
+	bin := t.TempDir()
+	spec := "[specs.%s]\nbackend = \"url\"\nsource = %q\nbinaries = [{ to = %q }]\ndefault_version = \"1\"\n"
+	doctorEnv(t, fmt.Sprintf("[defaults]\nbin = %q\n", bin)+fmt.Sprintf(spec, "one", srv.URL, "one")+fmt.Sprintf(spec, "two", srv.URL, "two"))
+
+	warned := func(args ...string) bool {
+		out, err := paqCommand(args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("paq %v: %v\n%s", args, err, out)
+		}
+		return strings.Contains(string(out), "NOT in PATH")
+	}
+	if warned("install", "one", "--dry-run") {
+		t.Error("a dry run installs nothing: want no warning")
+	}
+	if !warned("install", "one") {
+		t.Error("first install: want a warning")
+	}
+	if warned("install", "two") {
+		t.Error("second install: want no warning")
+	}
+	warned("uninstall", "one", "two", "--yes")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if warned("install", "one") {
+		t.Error("bin dir on PATH: want no warning")
+	}
+}
+
+func TestConfigShowTellsWhatChoseTheManifest(t *testing.T) {
+	doctorEnv(t, "")
+	path := filepath.Join(t.TempDir(), "c.toml")
+	t.Chdir(t.TempDir())
+	source := func(args ...string) string {
+		out, err := paqCommand(append(args, "config", "show", "--json")...).Output()
+		if err != nil {
+			t.Fatalf("paq %v config show: %v", args, err)
+		}
+		var doc struct {
+			Source string `json:"path_source"`
+		}
+		if err := json.Unmarshal(out, &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Source
+	}
+	if got := source(); got != "default" {
+		t.Errorf("source = %q, want default", got)
+	}
+	if got := source("--local"); got != "--local" {
+		t.Errorf("source = %q, want --local", got)
+	}
+	t.Setenv("PAQ_CONFIG", path)
+	if got := source(); got != "PAQ_CONFIG" {
+		t.Errorf("source = %q, want PAQ_CONFIG", got)
+	}
+	if got := source("--config", path); got != "--config" {
+		t.Errorf("source = %q, want --config", got)
+	}
+}
+
+// The variables are listed in the help of paq itself, not of every command.
+func TestHelpListsEnvironmentVariables(t *testing.T) {
+	out, err := paqCommand("--help").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"GITHUB_TOKEN", "NO_COLOR", "PAQ_CONFIG", "PAQ_DOWNLOAD_CACHE", "PAQ_LOCAL", updateCheckEnv, "PAQ_REQUIRE_VERIFY"} {
+		if !strings.Contains(string(out), "  "+name+" ") {
+			t.Errorf("paq --help does not list %s", name)
+		}
+	}
+	if out, err = paqCommand("ls", "--help").Output(); err != nil || strings.Contains(string(out), "Environment Variables") {
+		t.Errorf("paq ls --help: err %v, want no variables:\n%s", err, out)
+	}
+}
+
+// What a fresh system lacks is not a warning.
+func TestDoctorStrictOnAFreshSystem(t *testing.T) {
+	bin := t.TempDir()
+	doctorEnv(t, "")
+	t.Setenv("PATH", bin)
+	out := withJSON(t, func() { _ = runDoctor(doctorCmd, nil) })
+	var doc doctorReport
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	infos := 0
+	for _, c := range doc.Checks {
+		switch c.Name {
+		case "config", "state", "cosign":
+			infos++
+			if c.Status != "info" {
+				t.Errorf("%s: status %q, want info", c.Name, c.Status)
+			}
+		}
+	}
+	// Left: the bin dir outside PATH and the missing GITHUB_TOKEN.
+	if infos != 3 || doc.Warnings != 2 || doc.Problems != 0 {
+		t.Errorf("report = %+v", doc)
 	}
 }

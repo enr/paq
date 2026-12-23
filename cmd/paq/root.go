@@ -113,6 +113,18 @@ func Execute() {
 	}
 }
 
+// environmentHelp lists, in the help of paq itself, the variables it reads.
+const environmentHelp = `{{if not .HasParent}}
+Environment Variables:
+  GITHUB_TOKEN          Token for the GitHub API: higher rate limit, private repositories
+  NO_COLOR              Disable color output, like --no-color
+  PAQ_CONFIG            Path to the manifest file, like --config
+  PAQ_DOWNLOAD_CACHE    Directory where downloaded archives are kept and reused (off by default)
+  PAQ_LOCAL             Project-local mode when set to 1, like --local
+  PAQ_NO_UPDATE_CHECK   Disable the daily check for a new paq release when set
+  PAQ_REQUIRE_VERIFY    Refuse unverifiable downloads when set to 1, like install --require-verify
+{{end}}`
+
 // Groups of commands in the help.
 const (
 	groupDaily       = "daily"
@@ -128,6 +140,7 @@ func init() {
 		&cobra.Group{ID: groupRegistry, Title: "Registry Commands:"},
 		&cobra.Group{ID: groupMaintenance, Title: "Maintenance Commands:"},
 	)
+	rootCmd.SetUsageTemplate(rootCmd.UsageTemplate() + environmentHelp)
 	rootCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return usageError{err.Error()}
 	})
@@ -139,7 +152,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVarP(&flagQuiet, "quiet", "q", false, "Suppress non-essential output")
 	rootCmd.PersistentFlags().BoolVarP(&flagVerbose, "verbose", "v", false, "Verbose output")
 	rootCmd.PersistentFlags().BoolVar(&flagDebug, "debug", false, "Print detailed debug output to stderr (implies --verbose)")
-	rootCmd.PersistentFlags().StringVar(&flagConfig, "config", "", "Path to the manifest file (default: ~/.config/paq/config.toml, or $PAQ_CONFIG)")
+	rootCmd.PersistentFlags().StringVar(&flagConfig, "config", "", "Path to the manifest file (default: $PAQ_CONFIG, or ~/.config/paq/config.toml; %APPDATA%\\paq\\config.toml on Windows)")
 	rootCmd.PersistentFlags().BoolVar(&flagLocal, "local", false, "Project-local mode: use the nearest paq.toml and keep state and default install dirs under .paq/ next to it (also $PAQ_LOCAL)")
 
 	// Surface httpretry's retries under --debug: reads ui.Global.Debug at call
