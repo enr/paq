@@ -66,7 +66,6 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 	// anything or prompting, so an invalid name later in the list fails
 	// without touching apps that came before it.
 	var targets []state.InstalledApp
-	var names []string
 	for _, arg := range args {
 		appTargets, err := resolveUninstallTargets(st, arg)
 		if err != nil {
@@ -76,7 +75,6 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		targets = append(targets, appTargets...)
-		names = append(names, appTargets[0].Name)
 	}
 
 	// Loaded before removing anything: a manifest that can't be read couldn't
@@ -117,46 +115,67 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Perform the removal under the cross-process state lock (state.Update):
-	// the confirmation prompt above can block for an arbitrary time, so the
-	// state loaded at the top may be stale by now. Re-reading it inside the
-	// lock keeps a stale save from silently dropping records written by a
-	// concurrent paq process in the meantime.
-	//
-	// Paths still owned by records that survive this uninstall must not be
-	// deleted, even if a target record points at them too. This guards the
-	// case where two records share a destination (e.g. two versions of a dir
-	// app left pointing at the same folder): removing one must not wipe the
-	// files the other still owns.
-	results := uninstallResults(targets, "uninstalled")
-	var fromManifest []string
-	if err := state.Update(func(st *state.State) error {
-		reportExternalDirs(st, targets, results)
-		keep := survivingPaths(st, targets)
-		for _, rec := range targets {
-			ui.Step("Uninstalling %s %s from %s...", rec.Name, rec.Version, rec.Dest)
-			if err := removeRecordFiles(rec, keep); err != nil {
-				return err
-			}
-			st.Delete(rec.Name, rec.Version)
-		}
-		fromManifest = manifestRemovals(st, targets, manifestApps)
-		return nil
-	}); err != nil {
-		return err
+	// The confirmation prompt above can block for an arbitrary time, so the
+	// state loaded at the top may be stale by now.
+	if st, err = state.Load(); err != nil {
+		return fmt.Errorf("load state: %w", err)
 	}
+	results := uninstallResults(targets, "uninstalled")
+	reportExternalDirs(st, targets, results)
 
-	ui.OK("%s uninstalled", strings.Join(names, ", "))
+	// Each removal is recorded before the next one starts, so a failing tool
+	// neither stops the others nor leaves the state claiming tools already
+	// deleted.
+	var removed []state.InstalledApp
+	var removedNames []string
+	var errs []error
+	for i, rec := range targets {
+		if err := uninstallRecord(rec, targets); err != nil {
+			errs = append(errs, fmt.Errorf("uninstall %s %s: %w", rec.Name, rec.Version, err))
+			results[i].Status, results[i].ExternalDirs = "failed", nil
+			results[i].Error, results[i].Hint = messageAndHint(err)
+			continue
+		}
+		removed = append(removed, rec)
+		if !slices.Contains(removedNames, rec.Name) {
+			removedNames = append(removedNames, rec.Name)
+		}
+	}
+	if len(removed) > 0 {
+		ui.OK("%s uninstalled", strings.Join(removedNames, ", "))
+	}
 	for _, r := range results {
 		for _, d := range r.ExternalDirs {
 			ui.Warn("%s left data outside its install dir: %s (%s); paq does not remove it, delete it by hand if no longer needed", r.Name, d, dirSize(d))
 		}
 	}
-	manifestErr := removeFromManifest(fromManifest)
+	if st, err = state.Load(); err != nil {
+		errs = append(errs, fmt.Errorf("load state: %w", err))
+	} else if err := removeFromManifest(manifestRemovals(st, removed, manifestApps)); err != nil {
+		errs = append(errs, err)
+	}
 	if err := printResults(results); err != nil {
 		return err
 	}
-	return manifestErr
+	return errors.Join(errs...)
+}
+
+// uninstallRecord deletes the files of rec, one of targets, and its state
+// record, under the cross-process state lock (state.Update).
+//
+// Paths still owned by records that survive this uninstall must not be
+// deleted, even if rec points at them too. This guards the case where two
+// records share a destination (e.g. two versions of a dir app left pointing at
+// the same folder): removing one must not wipe the files the other still owns.
+func uninstallRecord(rec state.InstalledApp, targets []state.InstalledApp) error {
+	return state.Update(func(st *state.State) error {
+		ui.Step("Uninstalling %s %s from %s...", rec.Name, rec.Version, rec.Dest)
+		if err := removeRecordFiles(rec, survivingPaths(st, targets)); err != nil {
+			return err
+		}
+		st.Delete(rec.Name, rec.Version)
+		return nil
+	})
 }
 
 // manifestRemovals returns, in order and without duplicates, the apps among

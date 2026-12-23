@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/enr/paq/internal/config"
 	"github.com/enr/paq/internal/state"
+	"github.com/enr/paq/internal/ui"
 )
 
 // manifestInstall writes manifest and a lock entry for tool, and records the
@@ -112,5 +114,57 @@ func TestRunUninstallBrokenManifestRemovesNothing(t *testing.T) {
 	}
 	if len(st.ByName("tool")) != 1 {
 		t.Error("tool was uninstalled")
+	}
+}
+
+// BUG-04: a tool that can't be removed must not leave the state claiming the
+// ones already deleted, nor stop the others.
+func TestRunUninstallRecordsEachRemoval(t *testing.T) {
+	doctorEnv(t, "[apps.a]\nuse = \"jq\"\n\n[apps.b]\nuse = \"jq\"\n\n[apps.c]\nuse = \"jq\"\n")
+	withFlag(t, &flagUninstallYes, true)
+	dir := t.TempDir()
+	if err := state.Update(func(st *state.State) error {
+		for _, name := range []string{"a", "b", "c"} {
+			dest := filepath.Join(dir, name)
+			if name == "b" { // a non-empty directory: os.Remove fails on it
+				if err := os.MkdirAll(filepath.Join(dest, "sub"), 0o755); err != nil {
+					return err
+				}
+			} else if err := os.WriteFile(dest, nil, 0o755); err != nil {
+				return err
+			}
+			st.Set(state.InstalledApp{Name: name, Version: "1.0.0", Kind: "file", Dest: dest})
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	out := withJSON(t, func() {
+		if err := runUninstall(uninstallCmd, []string{"a", "b", "c"}); err == nil || !strings.Contains(err.Error(), "uninstall b 1.0.0") {
+			t.Errorf("err = %v, want the failure of b", err)
+		}
+	})
+
+	var results []ui.ActionResult
+	if err := json.Unmarshal([]byte(out), &results); err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 3 || results[0].Status != "uninstalled" || results[1].Status != "failed" || results[1].Error == "" || results[2].Status != "uninstalled" {
+		t.Errorf("results = %+v", results)
+	}
+	st, err := state.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Packages) != 1 || st.Packages[0].Name != "b" {
+		t.Errorf("state = %+v, want only b left", st.Packages)
+	}
+	cfg, err := config.LoadUserConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.Apps["b"]; !ok || len(cfg.Apps) != 1 {
+		t.Errorf("manifest apps = %v, want only b left", cfg.Apps)
 	}
 }
