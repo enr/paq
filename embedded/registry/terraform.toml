@@ -1,4 +1,6 @@
 [terraform]
+description = "Infrastructure as code tool"
+homepage = "https://developer.hashicorp.com/terraform"
 backend = "url"
 audit = { source = "osv", ecosystem = "Go", package = "github.com/hashicorp/terraform" }
 source = "https://releases.hashicorp.com/terraform/{{version}}/terraform_{{version}}_{{os}}_{{arch}}.zip"

@@ -2,13 +2,16 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/enr/paq/internal/config"
 	"github.com/enr/paq/internal/state"
 	"github.com/enr/paq/internal/ui"
 	"github.com/spf13/cobra"
@@ -17,6 +20,7 @@ import (
 var (
 	flagUninstallDryRun bool
 	flagUninstallYes    bool
+	flagUninstallNoSave bool
 )
 
 // uninstallIsTTY reports whether stdout is an interactive terminal. It is a
@@ -26,15 +30,19 @@ var uninstallIsTTY = ui.IsTTY
 
 var uninstallCmd = &cobra.Command{
 	Use:     "uninstall <app[@version]>...",
+	GroupID: groupDaily,
 	Aliases: []string{"rm", "remove"},
 	Short:   "Uninstall one or more tools (use app@version to disambiguate multiple versions)",
 	Long: "Remove one or more installed tools: deletes the files they own and drops their " +
 		"state record. Prompts for confirmation unless --yes is given; a non-interactive " +
 		"session (no TTY on stdout) must pass --yes instead. A path still owned by another " +
 		"installed version is left in place. Use app@version to pick one when multiple " +
-		"versions of the same tool are installed.",
+		"versions of the same tool are installed. " +
+		"Once no version of a tool is left, its entries in the manifest and in paq.lock.toml " +
+		"are removed too, unless --no-save is given.",
 	Example: `  paq uninstall rg
   paq uninstall rg bat      # uninstall multiple tools
+  paq uninstall rg --no-save  # keep it in the manifest
   paq uninstall rg@14.0.0   # disambiguate when multiple versions are installed
   paq uninstall rg --dry-run`,
 	Args:              cobra.MinimumNArgs(1),
@@ -45,6 +53,7 @@ var uninstallCmd = &cobra.Command{
 func init() {
 	uninstallCmd.Flags().BoolVar(&flagUninstallDryRun, "dry-run", false, "Show what would be removed without removing anything")
 	uninstallCmd.Flags().BoolVarP(&flagUninstallYes, "yes", "y", false, "Skip confirmation prompt (required in non-interactive sessions)")
+	uninstallCmd.Flags().BoolVar(&flagUninstallNoSave, "no-save", false, "Keep the tool's entry in the manifest (a later 'paq install' reinstalls it)")
 	rootCmd.AddCommand(uninstallCmd)
 }
 
@@ -58,7 +67,6 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 	// anything or prompting, so an invalid name later in the list fails
 	// without touching apps that came before it.
 	var targets []state.InstalledApp
-	var names []string
 	for _, arg := range args {
 		appTargets, err := resolveUninstallTargets(st, arg)
 		if err != nil {
@@ -68,11 +76,25 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		targets = append(targets, appTargets...)
-		names = append(names, appTargets[0].Name)
+	}
+
+	// Loaded before removing anything: a manifest that can't be read couldn't
+	// be updated afterwards either.
+	manifestApps := map[string]config.AppEntry{}
+	if !flagUninstallNoSave {
+		userCfg, err := config.LoadUserConfig()
+		if err != nil {
+			return hintError{
+				msg:  err.Error(),
+				hint: "fix the manifest, or pass --no-save to uninstall without updating it",
+			}
+		}
+		manifestApps = userCfg.Apps
 	}
 
 	if flagUninstallDryRun {
 		printUninstallTargets("dry-run: would remove:", targets)
+		printManifestRemovals(manifestRemovals(st, targets, manifestApps))
 		results := uninstallResults(targets, "would_uninstall")
 		reportExternalDirs(st, targets, results)
 		return printResults(results)
@@ -87,46 +109,125 @@ func runUninstall(cmd *cobra.Command, args []string) error {
 			return usageError{"refusing to uninstall without confirmation in a non-interactive session: pass --yes"}
 		}
 		printUninstallTargets("This will remove:", targets)
+		printManifestRemovals(manifestRemovals(st, targets, manifestApps))
 		if !confirmYesNo(os.Stdin, "Continue?") {
 			ui.Step("aborted")
 			return nil
 		}
 	}
 
-	// Perform the removal under the cross-process state lock (state.Update):
-	// the confirmation prompt above can block for an arbitrary time, so the
-	// state loaded at the top may be stale by now. Re-reading it inside the
-	// lock keeps a stale save from silently dropping records written by a
-	// concurrent paq process in the meantime.
-	//
-	// Paths still owned by records that survive this uninstall must not be
-	// deleted, even if a target record points at them too. This guards the
-	// case where two records share a destination (e.g. two versions of a dir
-	// app left pointing at the same folder): removing one must not wipe the
-	// files the other still owns.
-	results := uninstallResults(targets, "uninstalled")
-	if err := state.Update(func(st *state.State) error {
-		reportExternalDirs(st, targets, results)
-		keep := survivingPaths(st, targets)
-		for _, rec := range targets {
-			ui.Step("Uninstalling %s %s from %s...", rec.Name, rec.Version, rec.Dest)
-			if err := removeRecordFiles(rec, keep); err != nil {
-				return err
-			}
-			st.Delete(rec.Name, rec.Version)
-		}
-		return nil
-	}); err != nil {
-		return err
+	// The confirmation prompt above can block for an arbitrary time, so the
+	// state loaded at the top may be stale by now.
+	if st, err = state.Load(); err != nil {
+		return fmt.Errorf("load state: %w", err)
 	}
+	results := uninstallResults(targets, "uninstalled")
+	reportExternalDirs(st, targets, results)
 
-	ui.OK("%s uninstalled", strings.Join(names, ", "))
+	// Each removal is recorded before the next one starts, so a failing tool
+	// neither stops the others nor leaves the state claiming tools already
+	// deleted.
+	var removed []state.InstalledApp
+	var removedNames []string
+	var errs []error
+	for i, rec := range targets {
+		if err := uninstallRecord(rec, targets); err != nil {
+			errs = append(errs, fmt.Errorf("uninstall %s %s: %w", rec.Name, rec.Version, err))
+			results[i].Status, results[i].ExternalDirs = "failed", nil
+			results[i].Error, results[i].Hint = messageAndHint(err)
+			continue
+		}
+		removed = append(removed, rec)
+		if !slices.Contains(removedNames, rec.Name) {
+			removedNames = append(removedNames, rec.Name)
+		}
+	}
+	if len(removed) > 0 {
+		ui.OK("%s uninstalled", strings.Join(removedNames, ", "))
+	}
 	for _, r := range results {
 		for _, d := range r.ExternalDirs {
 			ui.Warn("%s left data outside its install dir: %s (%s); paq does not remove it, delete it by hand if no longer needed", r.Name, d, dirSize(d))
 		}
 	}
-	return printResults(results)
+	if st, err = state.Load(); err != nil {
+		errs = append(errs, fmt.Errorf("load state: %w", err))
+	} else if err := removeFromManifest(manifestRemovals(st, removed, manifestApps)); err != nil {
+		errs = append(errs, err)
+	}
+	if err := printResults(results); err != nil {
+		return err
+	}
+	return errors.Join(errs...)
+}
+
+// uninstallRecord deletes the files of rec, one of targets, and its state
+// record, under the cross-process state lock (state.Update).
+//
+// Paths still owned by records that survive this uninstall must not be
+// deleted, even if rec points at them too. This guards the case where two
+// records share a destination (e.g. two versions of a dir app left pointing at
+// the same folder): removing one must not wipe the files the other still owns.
+func uninstallRecord(rec state.InstalledApp, targets []state.InstalledApp) error {
+	return state.Update(func(st *state.State) error {
+		ui.Step("Uninstalling %s %s from %s...", rec.Name, rec.Version, rec.Dest)
+		if err := removeRecordFiles(rec, survivingPaths(st, targets)); err != nil {
+			return err
+		}
+		st.Delete(rec.Name, rec.Version)
+		return nil
+	})
+}
+
+// manifestRemovals returns, in order and without duplicates, the apps among
+// targets that are in the manifest and of which no version stays installed
+// once targets are gone: while another one is left, the entry stays.
+func manifestRemovals(st *state.State, targets []state.InstalledApp, apps map[string]config.AppEntry) []string {
+	kept := make(map[string]bool)
+	for _, rec := range st.Packages {
+		if !slices.ContainsFunc(targets, func(t state.InstalledApp) bool {
+			return t.Name == rec.Name && t.Version == rec.Version
+		}) {
+			kept[rec.Name] = true
+		}
+	}
+	var names []string
+	for _, t := range targets {
+		if _, ok := apps[t.Name]; ok && !kept[t.Name] && !slices.Contains(names, t.Name) {
+			names = append(names, t.Name)
+		}
+	}
+	return names
+}
+
+// printManifestRemovals lists the manifest entries an uninstall is going to
+// remove. Shared by --dry-run and the confirmation prompt.
+func printManifestRemovals(names []string) {
+	path, err := config.UserManifestPath()
+	if err != nil {
+		return
+	}
+	for _, name := range names {
+		ui.Step("  [apps.%s] from %s", name, path)
+	}
+}
+
+// removeFromManifest drops the manifest and lockfile entries of the
+// uninstalled apps. The tools are already gone at this point, so a failure on
+// one doesn't stop the others.
+func removeFromManifest(names []string) error {
+	var errs []error
+	for _, name := range names {
+		path, err := config.RemoveManifestEntry(name)
+		if err == nil {
+			ui.OK("removed %s from %s", name, path)
+			_, err = config.DeleteLockEntry(name)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s is uninstalled, but updating the manifest failed: %w", name, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // reportExternalDirs fills each result with the external dirs of its target
@@ -405,7 +506,18 @@ func parseAppRef(ref string) (name, version string) {
 // point inside its dest. A link re-pointed since (e.g. to a newer version
 // installed elsewhere) belongs to that installation and is left alone.
 func removeLinks(rec state.InstalledApp) error {
+	for _, l := range ownLinks(rec) {
+		if err := os.Remove(l); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove link %s: %w", l, err)
+		}
+	}
+	return nil
+}
+
+// ownLinks returns rec's symlinks that still point inside its dest.
+func ownLinks(rec state.InstalledApp) []string {
 	dest := filepath.Clean(rec.Dest)
+	var links []string
 	for _, l := range rec.Links {
 		target, err := os.Readlink(l)
 		if err != nil {
@@ -414,9 +526,7 @@ func removeLinks(rec state.InstalledApp) error {
 		if rel, err := filepath.Rel(dest, filepath.Clean(target)); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			continue
 		}
-		if err := os.Remove(l); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove link %s: %w", l, err)
-		}
+		links = append(links, l)
 	}
-	return nil
+	return links
 }

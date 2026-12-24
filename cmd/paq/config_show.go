@@ -13,9 +13,25 @@ import (
 var configShowCmd = &cobra.Command{
 	Use:   "show",
 	Short: "Show the evaluated configuration path and its data",
-	Long:  "Show the path of the user configuration file, the effective default install directories, the registry cache location, and the apps it declares.",
+	Long:  "Show the path of the user configuration file and what chose it, the effective default install directories, the registry cache location, and the apps it declares.",
 	Args:  cobra.NoArgs,
 	RunE:  runConfigShow,
+}
+
+// manifestSource names the flag or variable that chose the manifest's path, or
+// "default". It mirrors applyConfigPathOverride.
+func manifestSource() string {
+	switch {
+	case flagLocal:
+		return "--local"
+	case localMode():
+		return "PAQ_LOCAL"
+	case flagConfig != "":
+		return "--config"
+	case os.Getenv("PAQ_CONFIG") != "":
+		return "PAQ_CONFIG"
+	}
+	return "default"
 }
 
 func runConfigShow(cmd *cobra.Command, args []string) error {
@@ -41,5 +57,5 @@ func runConfigShow(cmd *cobra.Command, args []string) error {
 	}
 	_, registryMeta, registryOpenErr := registry.Open()
 
-	return ui.PrintConfigShow(path, exists, cfg.Defaults, effBin, effOpt, platform.Detect().Ext, cfg.Apps, cfg.Registry, registryDir, registryMeta, registryOpenErr)
+	return ui.PrintConfigShow(path, manifestSource(), exists, cfg.Defaults, effBin, effOpt, platform.Detect().Ext, cfg.Apps, cfg.Registry, registryDir, registryMeta, registryOpenErr)
 }

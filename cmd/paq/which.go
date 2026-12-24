@@ -10,8 +10,9 @@ import (
 )
 
 var whichCmd = &cobra.Command{
-	Use:   "which <app[@version]>",
-	Short: "Print the installed path(s) of a tool",
+	Use:     "which <app[@version]>",
+	GroupID: groupDaily,
+	Short:   "Print the installed path(s) of a tool",
 	Long: "Print the installed path(s) of a tool: the destination file/directory for " +
 		"kind \"file\"/\"dir\", or one line per installed binary for kind \"binaries\". " +
 		"If multiple versions are installed and no @version is given, prints all of them.",

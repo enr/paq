@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"strings"
 
+	"github.com/enr/paq/internal/config"
 	"github.com/enr/paq/internal/ghtoken"
 	"github.com/enr/paq/internal/httperr"
 	"github.com/enr/paq/internal/install"
@@ -57,6 +59,9 @@ func reportError(err error) {
 // messageAndHint returns the message to show for err and a suggestion on how
 // to fix it: a hintError's own, or one derived from the error.
 func messageAndHint(err error) (msg, hint string) {
+	if errors.As(err, new(interruptedError)) || errors.Is(err, context.Canceled) {
+		return err.Error(), ""
+	}
 	var he hintError
 	if errors.As(err, &he) {
 		hint = he.hint
@@ -141,7 +146,7 @@ func hintFor(err error) string {
 
 	// Missing configuration.
 	case strings.Contains(msg, "not found in manifest"):
-		return "add the app to your manifest (~/.config/paq/config.toml), e.g.\n" +
+		return "add the app to your manifest (" + manifestPath() + "), e.g.\n" +
 			"    [apps.<name>]\n    use = \"<spec>\"\n    version = \"latest\""
 
 	case strings.Contains(msg, "not found in registry"):
@@ -184,6 +189,15 @@ func hintFor(err error) string {
 	return ""
 }
 
+// manifestPath returns the path of the manifest in use, for messages.
+func manifestPath() string {
+	path, err := config.UserManifestPath()
+	if err != nil {
+		return "path unknown"
+	}
+	return path
+}
+
 // statusHint suggests a fix for an unexpected HTTP status. Whether a GitHub
 // token is in use decides between "set a token" and "check the token": the
 // same 403 or 404 means different things with and without one.
@@ -191,6 +205,10 @@ func statusHint(e *httperr.StatusError) string {
 	repo := ghtoken.RepoFrom(e.URL)
 	onGitHub := repo != ""
 	withToken := onGitHub && ghtoken.For(repo) != ""
+
+	// The request named a release, so the recipe works for other versions and
+	// the likely culprit of a 404 is the version.
+	namesRelease := strings.Contains(e.URL, "/releases/tags/") || strings.Contains(e.URL, "/releases/download/")
 
 	switch {
 	case onGitHub && e.Code == http.StatusUnauthorized:
@@ -211,6 +229,14 @@ func statusHint(e *httperr.StatusError) string {
 	case onGitHub && e.Code == http.StatusForbidden:
 		return "GitHub refused the request, and not for a rate limit — a proxy or firewall may block api.github.com. " +
 			"Re-run with --debug to see the requests."
+
+	case e.Code == http.StatusNotFound && onGitHub && namesRelease:
+		hint := fmt.Sprintf("the version may not exist, or have no build for your platform — see https://github.com/%s/releases. "+
+			"If it is there, check the spec `repo` and `asset`; ", repo)
+		if withToken {
+			return hint + "for a private repository, also that the token can read the repository."
+		}
+		return hint + "if the repository is private, set the GITHUB_TOKEN environment variable."
 
 	// With a token, GitHub answers 404 (not 403) for a repo the token cannot
 	// read, so the token is as likely a culprit as the repo name.

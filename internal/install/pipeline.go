@@ -41,6 +41,10 @@ type Hooks struct {
 	// verification instead of only warning (--require-verify or
 	// PAQ_REQUIRE_VERIFY).
 	RequireVerify bool
+	// DryRun stops the pipeline once it knows what it would download and
+	// where it would install it: OnResult gets a Result with Plan set, and
+	// nothing is downloaded or written.
+	DryRun bool
 	// IgnoreLock skips paq.lock.toml when resolving a "latest"-tracking app,
 	// forcing a live resolution even if a lock entry exists. Set by `paq
 	// upgrade`, whose entire job is checking upstream for a newer release.
@@ -63,6 +67,18 @@ type Result struct {
 	// AlreadyInstalled is true when the version was already on disk and
 	// nothing was downloaded.
 	AlreadyInstalled bool
+	// Plan is set only by a dry run that would install something.
+	Plan *Plan
+}
+
+// Plan is what a dry run found it would do.
+type Plan struct {
+	URL string
+	// Checks names the verifications the download would go through.
+	Checks []string
+	// Paths are the files (or the directory) the install would write, Links
+	// the symlinks it would create in the bin directory.
+	Paths, Links []string
 }
 
 // shownError marks an error as already shown to the user via the OnFail hook,
@@ -117,6 +133,12 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	ok := func(msg string) {
 		if hooks.OnOK != nil {
 			hooks.OnOK(msg)
+		}
+	}
+	// info reports the intermediate steps, shown with --verbose only.
+	info := func(msg string) {
+		if hooks.OnInfo != nil {
+			hooks.OnInfo(msg)
 		}
 	}
 	warn := func(msg string) {
@@ -234,7 +256,11 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	//   - version omitted → the spec's default_version; if absent, "latest"
 	//   - "latest"        → live resolution via strategy/backend (no fallback)
 	//   - "x.y.z"         → explicit pin
-	step(fmt.Sprintf("Resolving version for %s...", appName))
+	if hooks.IgnoreLock {
+		info(fmt.Sprintf("Resolving version for %s...", appName)) // already announced by upgrade
+	} else {
+		step(fmt.Sprintf("Resolving version for %s...", appName))
+	}
 	var versionProvider version.Provider
 	// resolvedLive marks that this run actually performed a live "latest"
 	// resolution (as opposed to reusing a lock entry or a fixed/default
@@ -296,7 +322,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		}
 		return fmt.Errorf("resolve version: %w", err)
 	}
-	ok(fmt.Sprintf("Version: %s (tag: %s)", ver, tag))
+	info(fmt.Sprintf("Version: %s (tag: %s)", ver, tag))
 
 	// FEATURE-1: skip if already installed (unless --force). The record alone
 	// is not enough: a restored CI cache or a broken image can keep the state
@@ -334,25 +360,13 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 
 	// 5. Resolve dest. If the app doesn't specify one, derive the default from
 	// the spec and the user-configured base directories ([defaults]).
-	destTemplate := app.Dest
-	if destTemplate == "" {
-		destTemplate = config.DefaultDest(spec, appName, cfg.Defaults)
-	}
-	dest, err := template.Resolve(destTemplate, vars)
+	dest, err := resolveDest(cfg, app, spec, appName, vars)
 	if err != nil {
-		return fmt.Errorf("resolve dest: %w", err)
-	}
-	dest, err = expandHome(dest)
-	if err != nil {
-		return fmt.Errorf("resolve dest: %w", err)
-	}
-	dest, err = config.AbsDest(dest)
-	if err != nil {
-		return fmt.Errorf("resolve dest: %w", err)
+		return err
 	}
 
 	// 6. Resolve the artifact URL.
-	step(fmt.Sprintf("Resolving download URL for %s...", appName))
+	info(fmt.Sprintf("Resolving download URL for %s...", appName))
 
 	// matchedAsset is the name of the release asset the github backend picked:
 	// spec.Asset may be a glob, so its expansion is not necessarily the name.
@@ -378,7 +392,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	if err != nil {
 		return fmt.Errorf("resolve download URL: %w", err)
 	}
-	ok(fmt.Sprintf("URL: %s", downloadURL))
+	info(fmt.Sprintf("URL: %s", downloadURL))
 	dbg("resolved: os=%q arch=%q env=%q dest=%q", vars.OS, vars.Arch, vars.Env, dest)
 
 	// Variables for asset names.
@@ -403,6 +417,42 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		vars.Extra["asset"] = name
 	}
 	dbg("asset name: %q", assetName)
+
+	if hooks.DryRun {
+		plan := &Plan{URL: downloadURL, Checks: plannedChecks(spec, lockedSHA256 != "")}
+		switch {
+		case spec.Extract != "":
+			plan.Paths = []string{dest}
+		case len(spec.Binaries) > 0:
+			bins, err := resolveBinaries(spec, vars, assetName)
+			if err != nil {
+				return err
+			}
+			for _, b := range bins {
+				plan.Paths = append(plan.Paths, filepath.Join(dest, b.To))
+			}
+		default:
+			if !hooks.Force {
+				if err := checkDestSafeToReplace(dest); err != nil {
+					return err
+				}
+			}
+			plan.Paths = []string{dest}
+			if len(spec.Links) > 0 && plat.OS != "windows" {
+				binDir, err := linksDir(cfg)
+				if err != nil {
+					return err
+				}
+				for _, l := range spec.Links {
+					plan.Links = append(plan.Links, filepath.Join(binDir, filepath.Base(filepath.FromSlash(l))))
+				}
+			}
+		}
+		if hooks.OnResult != nil {
+			hooks.OnResult(Result{Version: ver, Dest: dest, Plan: plan})
+		}
+		return nil
+	}
 
 	// resolveAuxURL builds the URL of an auxiliary asset (checksum, signature)
 	// in a backend-aware way. For the "github" backend the download URL may be
@@ -454,7 +504,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 				return fmt.Errorf("resolve sha256_asset URL: %w", err2)
 			}
 		}
-		step("Downloading checksum file...")
+		info("Downloading checksum file...")
 		dbg("sha256 checksum URL: %s", checksumURL)
 		checksumPath, err = download.ToTemp(ctx, client, checksumURL, nil)
 		if err != nil {
@@ -472,7 +522,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err2 != nil {
 			return fmt.Errorf("resolve sha512_asset URL: %w", err2)
 		}
-		step("Downloading checksum file...")
+		info("Downloading checksum file...")
 		dbg("sha512 checksum URL: %s", checksum512URL)
 		checksum512Path, err = download.ToTemp(ctx, client, checksum512URL, nil)
 		if err != nil {
@@ -490,7 +540,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err2 != nil {
 			return fmt.Errorf("resolve signed_asset URL: %w", err2)
 		}
-		step("Downloading signature file...")
+		info("Downloading signature file...")
 		dbg("minisign signature URL: %s", sigURL)
 		sigPath, err = download.ToTemp(ctx, client, sigURL, nil)
 		if err != nil {
@@ -536,7 +586,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err2 != nil {
 			return fmt.Errorf("resolve cosign signature URL: %w", err2)
 		}
-		step("Downloading cosign signature...")
+		info("Downloading cosign signature...")
 		dbg("cosign signature URL: %s", cosignSigURL)
 		cosignSigPath, err = download.ToTemp(ctx, client, cosignSigURL, nil)
 		if err != nil {
@@ -552,7 +602,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	// checkCosign verifies the downloaded cosign signature or bundle of target.
 	checkCosign := func(target string) error {
 		c := spec.Verify.Cosign
-		step("Verifying cosign signature...")
+		info("Verifying cosign signature...")
 		var err error
 		switch {
 		case c.Signature != "":
@@ -565,17 +615,17 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err != nil {
 			return fmt.Errorf("signature verification failed: %w", err)
 		}
-		ok("Cosign signature OK")
+		info("Cosign signature OK")
 		return nil
 	}
 
 	// 8. Verify the checksum's minisign signature (BEFORE downloading the artifact).
 	if spec.Verify.Minisign.PublicKey != "" && sigPath != "" && checksumPath != "" {
-		step("Verifying signature...")
+		info("Verifying signature...")
 		if err := verify.CheckMinisign(checksumPath, sigPath, spec.Verify.Minisign.PublicKey); err != nil {
 			return fmt.Errorf("signature verification failed: %w", err)
 		}
-		ok("Signature OK")
+		info("Signature OK")
 	}
 	// The cosign signature of the checksum document is checked here too; one
 	// of the artifact itself can only be checked after step 9.
@@ -625,7 +675,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err != nil {
 			return fmt.Errorf("download artifact: %w", err)
 		}
-		ok(fmt.Sprintf("Downloaded %s", assetName))
+		info(fmt.Sprintf("Downloaded %s", assetName))
 	}
 	defer os.Remove(artifactPath)
 	dbg("artifact saved to %s", artifactPath)
@@ -642,23 +692,23 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	// Checksum verification only (minisign already verified above).
 	if verifyPlan.SHA256Literal != "" || verifyPlan.SHA256AssetPath != "" ||
 		verifyPlan.SHA512Literal != "" || verifyPlan.SHA512AssetPath != "" {
-		step("Verifying integrity...")
+		info("Verifying integrity...")
 		verifyPlan.MinisignPubKey = "" // already verified
 		verifyPlan.MinisignSigPath = ""
 		if err := verify.Run(verifyPlan); err != nil {
 			return err
 		}
-		ok("Integrity OK")
+		info("Integrity OK")
 	}
 
 	// The lock entry pins this platform's archive, not only its version: a
 	// different archive under the same release is refused.
 	if lockedSHA256 != "" {
-		step("Verifying against paq.lock.toml...")
+		info("Verifying against paq.lock.toml...")
 		if err := verify.CheckFile(artifactPath, lockedSHA256); err != nil {
 			return fmt.Errorf("%s does not match the sha256 paq.lock.toml recorded for %s (if upstream really replaced it, `paq lock delete %s` lets the next install re-resolve it): %w", assetName, plat.Key(), appName, err)
 		}
-		ok("Lock sha256 OK")
+		info("Lock sha256 OK")
 	}
 
 	// 11. Compute the artifact's SHA256 for the state.
@@ -675,7 +725,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if artifactSHA256 == "" {
 			return fmt.Errorf("cannot verify the GitHub attestation: the artifact could not be hashed")
 		}
-		step("Verifying GitHub attestation...")
+		info("Verifying GitHub attestation...")
 		bundles, err := backend.FetchAttestationBundles(ctx, client, attestation.Repo, artifactSHA256)
 		if err != nil {
 			return fmt.Errorf("fetch GitHub attestations: %w", err)
@@ -684,7 +734,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err := verify.CheckGitHubAttestations(ctx, cosignPath, artifactPath, bundles, attestation); err != nil {
 			return fmt.Errorf("attestation verification failed: %w", err)
 		}
-		ok("GitHub attestation OK")
+		info("GitHub attestation OK")
 	}
 
 	// Every check passed: keep the archive for later runs.
@@ -697,7 +747,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	}
 
 	// 12. Install.
-	step(fmt.Sprintf("Installing to %s...", dest))
+	info(fmt.Sprintf("Installing to %s...", dest))
 	dbg("install: archive=%q strip_components=%d subdir=%q extract=%q chmod=%q", spec.Archive, spec.StripComponents, spec.Subdir, spec.Extract, spec.Chmod)
 	archiveOpts := archive.ExtractOpts{
 		StripComponents: spec.StripComponents,
@@ -727,34 +777,9 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		// Works both with an archive (extraction by basename) and without one
 		// (the downloaded artifact is the executable, e.g. binaries with os/arch/version in the name).
 		kind = "binaries"
-		bins := make([]ResolvedBinary, 0, len(spec.Binaries))
-		for _, b := range spec.Binaries {
-			var from, to string
-			if b.From != "" {
-				from, err = template.Resolve(b.From, vars)
-				if err != nil {
-					return fmt.Errorf("resolve binary from %q: %w", b.From, err)
-				}
-			}
-			if b.To != "" {
-				to, err = template.Resolve(b.To, vars)
-				if err != nil {
-					return fmt.Errorf("resolve binary to %q: %w", b.To, err)
-				}
-			}
-			// Default for the installed name: From's basename, or (bare
-			// download with no From) the name of the downloaded asset.
-			if to == "" {
-				if from != "" {
-					to = filepath.Base(from)
-				} else {
-					to = assetName
-					if spec.Archive == "gz" {
-						to = strings.TrimSuffix(to, ".gz")
-					}
-				}
-			}
-			bins = append(bins, ResolvedBinary{From: from, To: to})
+		bins, err2 := resolveBinaries(spec, vars, assetName)
+		if err2 != nil {
+			return err2
 		}
 		installedFiles, err = InstallBinaries(artifactPath, spec.Archive, bins, dest, chmod, archiveOpts)
 		if err != nil {
@@ -771,12 +796,9 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if err := InstallDir(artifactPath, spec.Archive, dest, archiveOpts); err != nil {
 			return fmt.Errorf("install dir: %w", err)
 		}
-		binDir, _ := config.DefaultDestRoots(cfg.Defaults)
-		if binDir, err = expandHome(binDir); err != nil {
-			return fmt.Errorf("resolve bin dir: %w", err)
-		}
-		if binDir, err = config.AbsDest(binDir); err != nil {
-			return fmt.Errorf("resolve bin dir: %w", err)
+		binDir, err2 := linksDir(cfg)
+		if err2 != nil {
+			return err2
 		}
 		if links, err = createLinks(spec.Links, dest, binDir, warn); err != nil {
 			return err
@@ -853,6 +875,116 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		hooks.OnResult(Result{Version: ver, Dest: dest})
 	}
 	return nil
+}
+
+// resolveDest returns the absolute destination of app for the version in vars.
+// spec is the platform-overridden recipe.
+func resolveDest(cfg *config.Config, app config.AppEntry, spec config.Spec, appName string, vars template.Vars) (string, error) {
+	destTemplate := app.Dest
+	if destTemplate == "" {
+		destTemplate = config.DefaultDest(spec, appName, cfg.Defaults)
+	}
+	dest, err := template.Resolve(destTemplate, vars)
+	if err != nil {
+		return "", fmt.Errorf("resolve dest: %w", err)
+	}
+	dest, err = expandHome(dest)
+	if err != nil {
+		return "", fmt.Errorf("resolve dest: %w", err)
+	}
+	dest, err = config.AbsDest(dest)
+	if err != nil {
+		return "", fmt.Errorf("resolve dest: %w", err)
+	}
+	return dest, nil
+}
+
+// ManifestDest returns where the manifest's entry for appName puts version
+// ver, so a caller can tell that installation from one made elsewhere with
+// --dest. A destination using {{version_build}} cannot be known from the
+// version alone, and resolves with an empty one.
+func ManifestDest(cfg *config.Config, appName, ver string) (string, error) {
+	app := cfg.Apps[appName]
+	specName := app.Use
+	if specName == "" {
+		specName = appName
+	}
+	spec, vars, err := ResolveVars(cfg, platform.Detect(), cfg.Specs[specName], app)
+	if err != nil {
+		return "", err
+	}
+	vars.Version = ver
+	vars.VersionMajor, vars.VersionMinor, vars.VersionPatch = version.Parse(ver)
+	return resolveDest(cfg, app, spec, appName, vars)
+}
+
+// resolveBinaries resolves the names of a multi-binary recipe: what to look
+// for in the archive and what to install it as.
+func resolveBinaries(spec config.Spec, vars template.Vars, assetName string) ([]ResolvedBinary, error) {
+	bins := make([]ResolvedBinary, 0, len(spec.Binaries))
+	for _, b := range spec.Binaries {
+		var from, to string
+		var err error
+		if b.From != "" {
+			from, err = template.Resolve(b.From, vars)
+			if err != nil {
+				return nil, fmt.Errorf("resolve binary from %q: %w", b.From, err)
+			}
+		}
+		if b.To != "" {
+			to, err = template.Resolve(b.To, vars)
+			if err != nil {
+				return nil, fmt.Errorf("resolve binary to %q: %w", b.To, err)
+			}
+		}
+		// Default for the installed name: From's basename, or (bare
+		// download with no From) the name of the downloaded asset.
+		if to == "" {
+			if from != "" {
+				to = filepath.Base(from)
+			} else {
+				to = assetName
+				if spec.Archive == "gz" {
+					to = strings.TrimSuffix(to, ".gz")
+				}
+			}
+		}
+		bins = append(bins, ResolvedBinary{From: from, To: to})
+	}
+	return bins, nil
+}
+
+// linksDir returns the directory a recipe's links are created in: the
+// default bin directory, resolved.
+func linksDir(cfg *config.Config) (string, error) {
+	binDir, _ := config.DefaultDestRoots(cfg.Defaults)
+	binDir, err := expandHome(binDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve bin dir: %w", err)
+	}
+	if binDir, err = config.AbsDest(binDir); err != nil {
+		return "", fmt.Errorf("resolve bin dir: %w", err)
+	}
+	return binDir, nil
+}
+
+// plannedChecks names the verifications an install of spec goes through;
+// locked reports whether paq.lock.toml pins this platform's archive.
+func plannedChecks(spec config.Spec, locked bool) []string {
+	v := spec.Verify
+	var checks []string
+	add := func(on bool, name string) {
+		if on {
+			checks = append(checks, name)
+		}
+	}
+	add(v.SHA256 != "" || v.SHA256Asset != "" || v.SHA256URL != "", "sha256")
+	add(v.SHA512 != "" || v.SHA512Asset != "", "sha512")
+	add(v.Minisign.PublicKey != "", "minisign")
+	add(v.Cosign.Signature != "" || v.Cosign.Bundle != "", "cosign")
+	add(v.GitHubAttestation != nil, "github-attestation")
+	add(locked, "lockfile")
+	return checks
 }
 
 // ResolveVars applies the spec's/app's platform overrides (arch/os/env) and

@@ -2,6 +2,8 @@
 # with no os/arch in its name.
 
 [shellcheck]
+description = "Static analysis for shell scripts"
+homepage = "https://www.shellcheck.net"
 backend = "github"
 audit = { source = "osv", ecosystem = "Hackage", package = "ShellCheck" }
 repo = "koalaman/shellcheck"

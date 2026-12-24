@@ -17,6 +17,7 @@ import (
 	"github.com/enr/paq/internal/config"
 	"github.com/enr/paq/internal/install"
 	"github.com/enr/paq/internal/registry"
+	"github.com/enr/paq/internal/state"
 	"github.com/enr/paq/internal/ui"
 	"github.com/enr/paq/internal/verify"
 	"github.com/spf13/cobra"
@@ -27,12 +28,14 @@ var (
 	flagInstallNoSave        bool
 	flagInstallRequireVerify bool
 	flagInstallDest          string
+	flagInstallDryRun        bool
 )
 
 const maxParallel = 3
 
 var installCmd = &cobra.Command{
 	Use:     "install [app[@version]...]",
+	GroupID: groupDaily,
 	Aliases: []string{"i"},
 	Short:   "Install a tool (or all tools from manifest if no app specified)",
 	Long: "Install one or more tools. A name that isn't yet in the manifest is auto-imported " +
@@ -48,6 +51,7 @@ var installCmd = &cobra.Command{
   paq install ripgrep bat delta  # install multiple tools
   paq install terraform@1.9.8 --no-save --dest '/opt/paq/terraform-{{version}}/terraform'
                                  # side by side with other versions
+  paq install jq --dry-run       # show what would be done, without doing it
   paq install                    # install every tool from the manifest`,
 	Args:              cobra.ArbitraryArgs,
 	ValidArgsFunction: completeInstallableNames,
@@ -59,10 +63,41 @@ func init() {
 	installCmd.Flags().BoolVar(&flagInstallNoSave, "no-save", false, "Install without recording the tool in the manifest (ephemeral)")
 	installCmd.Flags().StringVar(&flagInstallDest, "dest", "", "Install destination for a single app (a template: {{version}} etc.); recorded for a new manifest entry")
 	installCmd.Flags().BoolVar(&flagInstallRequireVerify, "require-verify", false, "Fail instead of warning when a recipe has no checksum or signature (also PAQ_REQUIRE_VERIFY=1)")
+	installCmd.Flags().BoolVar(&flagInstallDryRun, "dry-run", false, dryRunFlagUsage)
 	rootCmd.AddCommand(installCmd)
 }
 
 func runInstall(cmd *cobra.Command, args []string) error {
+	first := nothingInstalled()
+	err := installTools(cmd, args)
+	if first && !nothingInstalled() {
+		warnBinDirNotInPath()
+	}
+	return err
+}
+
+// nothingInstalled reports whether the state records no tool at all.
+func nothingInstalled() bool {
+	st, err := state.Load()
+	return err == nil && len(st.Packages) == 0
+}
+
+// warnBinDirNotInPath tells, after the very first install, that the shell will
+// not find the installed tools. Local mode keeps them off PATH by design.
+func warnBinDirNotInPath() {
+	userCfg, err := config.LoadUserConfig()
+	if err != nil || localMode() {
+		return
+	}
+	binDir, err := resolveBinDir(userCfg.Defaults)
+	if err != nil || inPath(binDir) {
+		return
+	}
+	ui.Warn("Bin dir %s is NOT in PATH: your shell will not find the tools installed there", binDir)
+	ui.Hint("%s", addToPathHint(binDir))
+}
+
+func installTools(cmd *cobra.Command, args []string) error {
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
@@ -92,11 +127,12 @@ func runInstall(cmd *cobra.Command, args []string) error {
 		}
 		hooks := appHooks(name, "")
 		hooks.Force = flagInstallForce
+		hooks.DryRun = flagInstallDryRun
 		if ui.IsTTY() && !ui.Global.JSON {
 			hooks.CosignMissing = cosignPrompt(cfg, name, os.Stdin)
 		}
 		res := ui.ActionResult{Name: name}
-		hooks.OnResult = installResultHook(&res)
+		hooks.OnResult = installResultHook(&res, hooks)
 		progress := ui.NewProgressFn(name)
 		err = install.Run(ctx, cfg, name, progress, hooks)
 		if err == nil {
@@ -137,7 +173,7 @@ func runInstall(cmd *cobra.Command, args []string) error {
 		if ui.Global.JSON {
 			return printResults([]ui.ActionResult{})
 		}
-		fmt.Println("No apps configured in manifest (~/.config/paq/config.toml): nothing to install.")
+		ui.Notice("No apps configured in manifest (%s): nothing to install.", manifestPath())
 		ui.Hint("install a tool with `paq install <name>` (find one with `paq search <name>`)")
 		return nil
 	}
@@ -153,9 +189,10 @@ func runInstall(cmd *cobra.Command, args []string) error {
 // install succeeded; the writes are serialized, as they share one file.
 func installParallel(ctx context.Context, cfg *config.Config, names []string, commits map[string]func(func(string)) error) error {
 	var manifestMu sync.Mutex
-	return runParallel(ctx, names, "installed", func(ctx context.Context, name string, hooks *install.Hooks, res *ui.ActionResult) error {
+	return runParallel(ctx, names, batchVerb("installed", "to install", flagInstallDryRun), func(ctx context.Context, name string, hooks *install.Hooks, res *ui.ActionResult) error {
 		hooks.Force = flagInstallForce
-		hooks.OnResult = installResultHook(res)
+		hooks.DryRun = flagInstallDryRun
+		hooks.OnResult = installResultHook(res, hooks)
 		if err := install.Run(ctx, cfg, name, nil, hooks); err != nil {
 			return err
 		}
@@ -170,9 +207,14 @@ func installParallel(ctx context.Context, cfg *config.Config, names []string, co
 }
 
 // installResultHook returns an OnResult hook that fills res from the
-// pipeline's outcome.
-func installResultHook(res *ui.ActionResult) func(install.Result) {
+// pipeline's outcome, showing the plan of a dry run through hooks.
+func installResultHook(res *ui.ActionResult, hooks *install.Hooks) func(install.Result) {
 	return func(r install.Result) {
+		if r.Plan != nil {
+			res.Status = "would_install"
+			reportPlan(res, r, nil, hooks)
+			return
+		}
 		res.Status, res.Version, res.Dest = "installed", r.Version, r.Dest
 		if r.AlreadyInstalled {
 			res.Status = "already_installed"
@@ -228,12 +270,11 @@ func (e batchError) Is(target error) bool {
 //
 // The apps are independent, so a failing one must not abort the others: every
 // action runs to completion (only Ctrl-C, via ctx, cancels the batch) and the
-// outcomes are collected into a final summary. verb names the successful
-// outcome in that summary ("installed", "upgraded").
+// outcomes are collected into a final summary. verb names the apps acted on
+// in that summary ("installed", "upgraded").
 func runParallel(ctx context.Context, names []string, verb string, action func(context.Context, string, *install.Hooks, *ui.ActionResult) error) error {
 	var (
 		stdoutMu sync.Mutex
-		done     int
 		failed   []string
 		results  []ui.ActionResult
 		// Tracked here rather than re-derived from the summary text: the
@@ -271,7 +312,6 @@ func runParallel(ctx context.Context, names []string, verb string, action func(c
 				}
 				return nil
 			}
-			done++
 			return nil
 		})
 	}
@@ -280,15 +320,37 @@ func runParallel(ctx context.Context, names []string, verb string, action func(c
 	if err := printResults(results); err != nil {
 		return err
 	}
+	summary := batchSummary(results, verb)
 	if len(failed) > 0 {
 		sort.Strings(failed)
 		return batchError{
-			msg:                fmt.Sprintf("%d %s, %d failed: %s", done, verb, len(failed), strings.Join(failed, "; ")),
+			msg:                fmt.Sprintf("%s, %d failed: %s", summary, len(failed), strings.Join(failed, "; ")),
 			failedVerification: failedVerification,
 		}
 	}
-	ui.OK("%d %s", done, verb)
+	ui.OK("%s", summary)
 	return nil
+}
+
+// batchSummary counts the outcomes of a parallel run, failures aside, e.g.
+// "0 upgraded, 1 up to date, 1 skipped": verb names the apps the run acted on.
+func batchSummary(results []ui.ActionResult, verb string) string {
+	done := 0
+	unchanged := map[string]int{"already_installed": 0, "up_to_date": 0, "skipped": 0}
+	for _, r := range results {
+		if _, ok := unchanged[r.Status]; ok {
+			unchanged[r.Status]++
+		} else if r.Status != "failed" {
+			done++
+		}
+	}
+	summary := fmt.Sprintf("%d %s", done, verb)
+	for _, status := range []string{"already_installed", "up_to_date", "skipped"} {
+		if n := unchanged[status]; n > 0 {
+			summary += fmt.Sprintf(", %d %s", n, strings.ReplaceAll(status, "_", " "))
+		}
+	}
+	return summary
 }
 
 // expandMetaArgs replaces each meta-package argument with its members,
@@ -367,7 +429,7 @@ func expandMetaArgs(cfg *config.Config, args []string) ([]string, error) {
 // parseInstallArg splits an install argument, "name" or "name@version".
 func parseInstallArg(arg string) (name, version string, err error) {
 	if strings.HasSuffix(arg, "@") {
-		return "", "", fmt.Errorf("missing version after '@' in %q", arg)
+		return "", "", usageError{fmt.Sprintf("missing version after '@' in %q", arg)}
 	}
 	name, version = parseAppRef(arg)
 	return name, version, nil
@@ -377,10 +439,23 @@ func parseInstallArg(arg string) (name, version string, err error) {
 // honoring --no-save. The returned commit, to call once the install
 // succeeded, writes the manifest and reports the write through ok.
 func prepareInstallArg(cfg *config.Config, name, version, dest string) (commit func(ok func(string)) error, err error) {
-	_, existed := cfg.Apps[name]
+	old, existed := cfg.Apps[name]
 	persist, err := prepareManifestEntry(cfg, name, version, dest, !flagInstallNoSave)
 	if err != nil {
 		return nil, err
+	}
+	if flagInstallDryRun {
+		return func(ok func(string)) error {
+			path, err := config.UserManifestPath()
+			switch {
+			case err != nil || flagInstallNoSave:
+			case !existed:
+				ok(fmt.Sprintf("dry-run: would add %s to %s", name, path))
+			case version != "" && version != old.Version:
+				ok(fmt.Sprintf("dry-run: would set %s version to %s in %s", name, version, path))
+			}
+			return nil
+		}, nil
 	}
 	return func(ok func(string)) error {
 		path, err := persist()

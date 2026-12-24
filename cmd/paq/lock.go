@@ -11,10 +11,12 @@ import (
 )
 
 var lockCmd = &cobra.Command{
-	Use:   "lock",
-	Short: "Manage paq.lock.toml",
-	Long:  "Manage paq.lock.toml, the lockfile next to the manifest that pins the version (and each platform's archive sha256) of apps tracking \"latest\".",
-	// With no subcommand, show the help.
+	Use:     "lock",
+	GroupID: groupManifest,
+	Short:   "Manage paq.lock.toml",
+	Long:    "Manage paq.lock.toml, the lockfile next to the manifest that pins the version (and each platform's archive sha256) of apps tracking \"latest\".",
+	// With no subcommand, show the help; an unknown one is a usage error.
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return cmd.Help()
 	},

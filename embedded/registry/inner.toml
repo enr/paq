@@ -1,4 +1,6 @@
 [inner]
+description = "Run coding agents in bubblewrap sandboxes"
+homepage = "https://github.com/enr/inner"
 backend = "github"
 repo = "enr/inner"
 asset = "inner-v{{version}}-{{os}}-{{arch}}.zip"

@@ -1,4 +1,6 @@
 [jdk]
+description = "Oracle Java Development Kit"
+homepage = "https://www.oracle.com/java/"
 backend = "url"
 # Endpoint "latest": serves the newest build of a major (e.g. jdk-26), so
 # "version" is the major number (26, 21, ...).
@@ -24,6 +26,8 @@ subdir = "*/Contents/Home"
 sha256_asset = "{{asset}}.sha256"
 
 [maven]
+description = "Build tool for Java projects"
+homepage = "https://maven.apache.org"
 backend = "url"
 source = "https://archive.apache.org/dist/maven/maven-{{version_major}}/{{version}}/binaries/apache-maven-{{version}}-bin.zip"
 archive = "zip"

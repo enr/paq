@@ -12,7 +12,7 @@ import (
 var ProjectRoot string
 
 // DefaultDest derives a default destination from the spec, used both by
-// `paq import` (to generate the dest field) and by the install pipeline
+// `paq add` (to generate the dest field) and by the install pipeline
 // when an app doesn't specify `dest`:
 //   - single-binary install (Extract set)   → <bin>/<binary>
 //   - multi-binary install (Binaries set)   → <bin> (directory)
@@ -53,7 +53,7 @@ func DefaultDestRoots(d Defaults) (binDir, optDir string) {
 
 func builtinDestRoots() (binDir, optDir string) {
 	if ProjectRoot != "" {
-		// Relative, so the dest that `paq import` and auto-save write into a
+		// Relative, so the dest that `paq add` and auto-save write into a
 		// project manifest stays valid on every checkout: AbsDest anchors it
 		// to the project root at install time.
 		return ".paq/bin", ".paq/opt"

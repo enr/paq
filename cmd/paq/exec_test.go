@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/enr/paq/internal/state"
 )
@@ -47,12 +50,11 @@ func execFixture(t *testing.T) string {
 
 func TestRunExecPutsToolFirstOnPATH(t *testing.T) {
 	execFixture(t)
-	var err error
-	out := captureStdout(t, func() { err = runExecArgs(t, "tool", "--", "tool") })
+	out, err := paqCommand("exec", "tool", "--", "tool").Output()
 	if err != nil {
-		t.Fatalf("runExec: %v", err)
+		t.Fatalf("paq exec: %v", err)
 	}
-	if strings.TrimSpace(out) != "tool ran" {
+	if strings.TrimSpace(string(out)) != "tool ran" {
 		t.Errorf("stdout = %q, want the tool's output", out)
 	}
 }
@@ -60,18 +62,38 @@ func TestRunExecPutsToolFirstOnPATH(t *testing.T) {
 // paq exits with the command's own exit code, and reports nothing itself.
 func TestRunExecPropagatesExitCode(t *testing.T) {
 	execFixture(t)
-	err := runExecArgs(t, "tool", "--", "sh", "-c", "exit 3")
-	if got := exitCodeFor(err); got != 3 {
-		t.Errorf("exit code = %d (err %v), want 3", got, err)
+	cmd := paqCommand("exec", "tool", "--", "sh", "-c", "exit 3")
+	out, _ := cmd.CombinedOutput()
+	if got := cmd.ProcessState.ExitCode(); got != 3 || len(out) != 0 {
+		t.Errorf("exit code = %d, output %q, want 3 and no output", got, out)
 	}
 }
 
-// A command killed by a signal exits with 128 + the signal, as in a shell.
-func TestRunExecSignalExitCode(t *testing.T) {
+// A SIGTERM sent to paq reaches the command, which would otherwise go on until
+// its own end.
+func TestRunExecDeliversSIGTERM(t *testing.T) {
 	execFixture(t)
-	err := runExecArgs(t, "tool", "--", "sh", "-c", "kill -TERM $$")
-	if got := exitCodeFor(err); got != 128+15 {
-		t.Errorf("exit code = %d (err %v), want 143", got, err)
+	cmd := paqCommand("exec", "tool", "--", "sh", "-c", `trap 'echo stopped; exit 7' TERM; echo ready; while :; do sleep 0.05; done`)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	watchdog := time.AfterFunc(20*time.Second, func() { cmd.Process.Kill() })
+	defer watchdog.Stop()
+	r := bufio.NewReader(stdout)
+	if line, _ := r.ReadString('\n'); line != "ready\n" {
+		t.Fatalf("first line = %q, want ready", line)
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	line, _ := r.ReadString('\n')
+	cmd.Wait()
+	if got := cmd.ProcessState.ExitCode(); line != "stopped\n" || got != 7 {
+		t.Errorf("output %q, exit code %d, want the command's own SIGTERM handling (stopped, 7)", line, got)
 	}
 }
 

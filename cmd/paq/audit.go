@@ -15,8 +15,9 @@ import (
 )
 
 var auditCmd = &cobra.Command{
-	Use:   "audit",
-	Short: "Check installed tools for known vulnerabilities",
+	Use:     "audit",
+	GroupID: groupMaintenance,
+	Short:   "Check installed tools for known vulnerabilities",
 	Long: "Look up every installed tool version in a vulnerability database (OSV at osv.dev, " +
 		"or the Node.js Security WG feed for Node.js) and list the known vulnerabilities " +
 		"affecting it. Only tools whose recipe names a source (an `audit` table, or the npm " +
@@ -45,7 +46,7 @@ func runAudit(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(st.Packages) == 0 && !ui.Global.JSON {
-		fmt.Println("No tools installed.")
+		ui.Notice("No tools installed.")
 		return nil
 	}
 

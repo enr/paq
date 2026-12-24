@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -28,7 +30,7 @@ var jsonCapableCommands = map[string]bool{
 	"paq registry status": true,
 	"paq info":            true,
 	"paq config show":     true,
-	"paq import":          true,
+	"paq add":             true,
 	"paq search":          true,
 	"paq outdated":        true,
 	"paq audit":           true,
@@ -89,27 +91,68 @@ func Execute() {
 	// defers, releasing the state lock and removing temp files and half-written
 	// destinations. A second signal restores the default behaviour, so an
 	// operation that does not observe the cancellation can still be killed.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	var received atomic.Value // the signal that interrupted the command
 	go func() {
-		<-ctx.Done()
-		stop()
+		sig := <-signals
+		received.Store(sig)
+		signal.Stop(signals)
+		cancel()
 	}()
 
 	requireCompletionShell(rootCmd)
 	if err := rootCmd.ExecuteContext(ctx); err != nil {
+		if sig, ok := received.Load().(syscall.Signal); ok && !errors.As(err, new(childExitError)) {
+			err = interruptedError{err: err, signal: sig}
+		}
 		reportError(err)
 		os.Exit(exitCodeFor(err))
 	}
 }
 
+// environmentHelp lists, in the help of paq itself, the variables it reads.
+const environmentHelp = `{{if not .HasParent}}
+Environment Variables:
+  GITHUB_TOKEN          Token for the GitHub API: higher rate limit, private repositories
+  NO_COLOR              Disable color output, like --no-color
+  PAQ_CONFIG            Path to the manifest file, like --config
+  PAQ_DOWNLOAD_CACHE    Directory where downloaded archives are kept and reused (off by default)
+  PAQ_LOCAL             Project-local mode when set to 1, like --local
+  PAQ_NO_UPDATE_CHECK   Disable the daily check for a new paq release when set
+  PAQ_REQUIRE_VERIFY    Refuse unverifiable downloads when set to 1, like install --require-verify
+{{end}}`
+
+// Groups of commands in the help.
+const (
+	groupDaily       = "daily"
+	groupManifest    = "manifest"
+	groupRegistry    = "registry"
+	groupMaintenance = "maintenance"
+)
+
 func init() {
+	rootCmd.AddGroup(
+		&cobra.Group{ID: groupDaily, Title: "Everyday Commands:"},
+		&cobra.Group{ID: groupManifest, Title: "Manifest and Lockfile Commands:"},
+		&cobra.Group{ID: groupRegistry, Title: "Registry Commands:"},
+		&cobra.Group{ID: groupMaintenance, Title: "Maintenance Commands:"},
+	)
+	rootCmd.SetUsageTemplate(rootCmd.UsageTemplate() + environmentHelp)
+	rootCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return usageError{err.Error()}
+	})
+	rootCmd.SetHelpCommandGroupID(groupMaintenance)
+	rootCmd.SetCompletionCommandGroupID(groupMaintenance)
+
 	rootCmd.PersistentFlags().BoolVar(&flagNoColor, "no-color", false, "Disable color output")
 	rootCmd.PersistentFlags().BoolVarP(&flagJSON, "json", "j", false, "Output as JSON")
 	rootCmd.PersistentFlags().BoolVarP(&flagQuiet, "quiet", "q", false, "Suppress non-essential output")
 	rootCmd.PersistentFlags().BoolVarP(&flagVerbose, "verbose", "v", false, "Verbose output")
 	rootCmd.PersistentFlags().BoolVar(&flagDebug, "debug", false, "Print detailed debug output to stderr (implies --verbose)")
-	rootCmd.PersistentFlags().StringVar(&flagConfig, "config", "", "Path to the manifest file (default: ~/.config/paq/config.toml, or $PAQ_CONFIG)")
+	rootCmd.PersistentFlags().StringVar(&flagConfig, "config", "", "Path to the manifest file (default: $PAQ_CONFIG, or ~/.config/paq/config.toml; %APPDATA%\\paq\\config.toml on Windows)")
 	rootCmd.PersistentFlags().BoolVar(&flagLocal, "local", false, "Project-local mode: use the nearest paq.toml and keep state and default install dirs under .paq/ next to it (also $PAQ_LOCAL)")
 
 	// Surface httpretry's retries under --debug: reads ui.Global.Debug at call

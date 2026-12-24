@@ -20,6 +20,8 @@
 # (os=darwin-arm64-dmg) is not an archive paq can extract either.
 
 [vscode]
+description = "Visual Studio Code editor"
+homepage = "https://code.visualstudio.com"
 backend = "url"
 source = "https://update.code.visualstudio.com/{{version}}/{{vscode_platform}}/stable"
 archive = "tar.gz"

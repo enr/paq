@@ -4,6 +4,8 @@
 # that copy.
 
 [cosign]
+description = "Sign and verify containers and other artifacts"
+homepage = "https://github.com/sigstore/cosign"
 backend = "github"
 repo = "sigstore/cosign"
 asset = "cosign-{{os}}-{{arch}}{{ext}}"

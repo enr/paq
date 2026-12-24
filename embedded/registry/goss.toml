@@ -1,4 +1,6 @@
 [goss]
+description = "Server configuration testing from YAML files"
+homepage = "https://github.com/goss-org/goss"
 backend = "github"
 audit = { source = "osv", ecosystem = "Go", package = "github.com/goss-org/goss" }
 repo = "goss-org/goss"

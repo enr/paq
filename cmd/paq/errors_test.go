@@ -19,7 +19,7 @@ func TestHintFor(t *testing.T) {
 		{"sha256 mismatch", errors.New("integrity check failed: sha256 mismatch for x"), "corrupted or tampered"},
 		{"sha512 mismatch", errors.New("integrity check failed: sha512 mismatch for x"), "corrupted or tampered"},
 		{"signature", errors.New("signature verification failed: minisign signature is invalid"), "signature could not be verified"},
-		{"manifest", errors.New(`app "rg" not found in manifest`), "~/.config/paq/config.toml"},
+		{"manifest", errors.New(`app "rg" not found in manifest`), manifestPath()},
 		{"registry", errors.New(`spec "rg" not found in registry`), "paq search"},
 		{"unknown backend", errors.New(`resolve download URL: unknown backend: "gihub"`), `"npm"`},
 		{"unsupported platform", errors.New(`"bat" is not available for linux/arm64 (supported: linux/amd64)`), "no build for your OS/architecture"},
@@ -50,9 +50,22 @@ func TestHintFor(t *testing.T) {
 // token in use points at the token's access, not at setting one.
 func TestHintForGitHub404WithToken(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "set")
-	got := hintFor(ghAPIErr(404))
+	got := hintFor(fmt.Errorf("resolve version: %w", &httperr.StatusError{
+		Code: 404, URL: "https://api.github.com/repos/o/r/releases", Service: httperr.GitHubAPI,
+	}))
 	if !strings.Contains(got, "token can read the repository") || strings.Contains(got, "set the GITHUB_TOKEN") {
 		t.Errorf("hintFor = %q, want the token-access hint", got)
+	}
+}
+
+// A 404 on a given release is first of all a version that doesn't exist.
+func TestHintForMissingVersion(t *testing.T) {
+	for _, token := range []string{"", "set"} {
+		t.Setenv("GITHUB_TOKEN", token)
+		got := hintFor(downloadErr("https://github.com/o/r/releases/download/v99/x.zip", 404))
+		if !strings.HasPrefix(got, "the version may not exist") || !strings.Contains(got, "https://github.com/o/r/releases.") {
+			t.Errorf("hintFor with token %q = %q, want the version first", token, got)
+		}
 	}
 }
 

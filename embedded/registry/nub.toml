@@ -1,4 +1,6 @@
 [nub]
+description = "All-in-one Node.js toolkit"
+homepage = "https://nubjs.com"
 backend = "github"
 repo = "nubjs/nub"
 asset = "nub-{{os}}-{{arch}}.tar.gz"

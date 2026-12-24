@@ -6,6 +6,8 @@
 # linux/macOS only: on Windows the asset is a .zip.
 
 [temurin-26]
+description = "Eclipse Temurin JDK 26"
+homepage = "https://adoptium.net"
 backend = "github"
 repo = "adoptium/temurin26-binaries"
 tag = "jdk-{{version}}+{{version_build}}"
@@ -24,6 +26,8 @@ arm64 = "aarch64"
 sha256_asset = "{{asset}}.sha256.txt"
 
 [temurin-21]
+description = "Eclipse Temurin JDK 21"
+homepage = "https://adoptium.net"
 backend = "github"
 repo = "adoptium/temurin21-binaries"
 tag = "jdk-{{version}}+{{version_build}}"
@@ -42,6 +46,8 @@ arm64 = "aarch64"
 sha256_asset = "{{asset}}.sha256.txt"
 
 [temurin-17]
+description = "Eclipse Temurin JDK 17"
+homepage = "https://adoptium.net"
 backend = "github"
 repo = "adoptium/temurin17-binaries"
 tag = "jdk-{{version}}+{{version_build}}"
@@ -60,6 +66,8 @@ arm64 = "aarch64"
 sha256_asset = "{{asset}}.sha256.txt"
 
 [temurin-11]
+description = "Eclipse Temurin JDK 11"
+homepage = "https://adoptium.net"
 backend = "github"
 repo = "adoptium/temurin11-binaries"
 tag = "jdk-{{version}}+{{version_build}}"

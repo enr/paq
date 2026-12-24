@@ -43,12 +43,13 @@ func specNotFoundHint(specs map[string]config.Spec, name string) string {
 	if s := similarSpecs(specs, name); len(s) > 0 {
 		return fmt.Sprintf("did you mean: %s?", strings.Join(s, ", "))
 	}
-	return "search the registry with `paq search <name>`, or list it all with `paq search`"
+	return "search the registry with `paq search <name>`, or see your manifest's apps with `paq config show`"
 }
 
 // similarSpecs returns the definition names that contain the query as a
 // substring, or whose recipe installs an executable named query (so "rg"
-// finds "ripgrep").
+// finds "ripgrep"). When there are none, it returns those the query is a likely
+// typo of.
 func similarSpecs(specs map[string]config.Spec, query string) []string {
 	q := strings.ToLower(query)
 	var out []string
@@ -57,8 +58,53 @@ func similarSpecs(specs map[string]config.Spec, query string) []string {
 			out = append(out, name)
 		}
 	}
+	if len(out) == 0 {
+		out = typoSpecs(specs, q)
+	}
 	sort.Strings(out)
 	return out
+}
+
+// typoSpecs returns the definition names closest to query, if within two edits
+// (one for a short query, which is close to too many names).
+func typoSpecs(specs map[string]config.Spec, query string) []string {
+	best := 2
+	if len(query) < 5 {
+		best = 1
+	}
+	if len(query) < 3 {
+		return nil
+	}
+	var out []string
+	for name := range specs {
+		switch d := editDistance(query, strings.ToLower(name)); {
+		case d < best:
+			best, out = d, []string{name}
+		case d == best:
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// editDistance is the Levenshtein distance between a and b, in bytes.
+func editDistance(a, b string) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := range len(a) {
+		diag := row[0]
+		row[0] = i + 1
+		for j := range len(b) {
+			cost := 1
+			if a[i] == b[j] {
+				cost = 0
+			}
+			diag, row[j+1] = row[j+1], min(row[j+1]+1, row[j]+1, diag+cost)
+		}
+	}
+	return row[len(b)]
 }
 
 // installsExecutable reports whether spec extracts an executable whose name

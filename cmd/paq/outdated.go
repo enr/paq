@@ -18,8 +18,9 @@ import (
 )
 
 var outdatedCmd = &cobra.Command{
-	Use:   "outdated",
-	Short: "List installed tools that have a newer upstream version",
+	Use:     "outdated",
+	GroupID: groupDaily,
+	Short:   "List installed tools that have a newer upstream version",
 	Long: "Check, for every installed app pinned to \"latest\", whether a newer upstream " +
 		"version is available, without installing it. Apps pinned to a fixed version, not " +
 		"installed, or whose backend cannot resolve \"latest\" are skipped (shown with --verbose). " +
@@ -46,7 +47,7 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 	}
 	if len(cfg.Apps) == 0 {
 		if !ui.Global.JSON {
-			fmt.Println("No apps configured in manifest (~/.config/paq/config.toml).")
+			ui.Notice("No apps configured in manifest (%s).", manifestPath())
 			return nil
 		}
 		return ui.PrintOutdatedTable([]ui.OutdatedEntry{})
@@ -57,7 +58,7 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("load state: %w", err)
 	}
 	if len(st.Packages) == 0 && !ui.Global.JSON {
-		fmt.Println("No tools installed.")
+		ui.Notice("No tools installed.")
 		return nil
 	}
 
@@ -84,6 +85,10 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 			if err != nil {
 				mu.Lock()
 				errs = append(errs, fmt.Errorf("%s: %w", name, err))
+				if ui.Global.JSON {
+					msg, hint := messageAndHint(err)
+					results = append(results, ui.OutdatedEntry{Name: name, Error: msg, Hint: hint})
+				}
 				mu.Unlock()
 				return nil
 			}
@@ -100,8 +105,11 @@ func runOutdated(cmd *cobra.Command, args []string) error {
 	_ = g.Wait()
 
 	sort.Slice(results, func(i, j int) bool { return results[i].Name < results[j].Name })
-	if err := ui.PrintOutdatedTable(results); err != nil {
-		return err
+	// With nothing outdated but a failed check, "up to date" would be a guess.
+	if len(results) > 0 || len(errs) == 0 || ui.Global.JSON {
+		if err := ui.PrintOutdatedTable(results); err != nil {
+			return err
+		}
 	}
 	sort.Slice(errs, func(i, j int) bool { return errs[i].Error() < errs[j].Error() })
 	return errors.Join(errs...)

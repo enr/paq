@@ -40,10 +40,10 @@ func TestRunInfoUnknownAppReturnsHintError(t *testing.T) {
 
 	err := runInfo(infoCmd, []string{"nope"})
 	if err == nil {
-		t.Fatal("runInfo: nil error, want one for an app not in the manifest")
+		t.Fatal("runInfo: nil error, want one for a tool neither in the manifest nor in the registry")
 	}
 	if _, ok := err.(hintError); !ok {
-		t.Errorf("error = %v (%T), want a hintError with a `paq ls` hint", err, err)
+		t.Errorf("error = %v (%T), want a hintError", err, err)
 	}
 }
 
@@ -108,5 +108,31 @@ archive = "tar.gz"
 	}
 	if got["locked_version"] != "2.5.0" {
 		t.Errorf(`json["locked_version"] = %v, want "2.5.0"`, got["locked_version"])
+	}
+}
+
+// A registry tool that is not in the manifest yet is shown from its recipe.
+func TestRunInfoShowsRegistryTool(t *testing.T) {
+	doctorEnv(t, "")
+
+	out := captureStdout(t, func() {
+		if err := runInfo(infoCmd, []string{"ripgrep"}); err != nil {
+			t.Fatalf("runInfo: %v", err)
+		}
+	})
+	if !strings.Contains(out, "not in the manifest") || !strings.Contains(out, "BurntSushi/ripgrep") {
+		t.Errorf("output:\n%s\nwant the recipe, marked as not in the manifest", out)
+	}
+
+	out = withJSON(t, func() {
+		if err := runInfo(infoCmd, []string{"ripgrep"}); err != nil {
+			t.Fatalf("runInfo: %v", err)
+		}
+	})
+	var got struct {
+		InManifest *bool `json:"in_manifest"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil || got.InManifest == nil || *got.InManifest {
+		t.Errorf("in_manifest = %v (err %v), want false", got.InManifest, err)
 	}
 }

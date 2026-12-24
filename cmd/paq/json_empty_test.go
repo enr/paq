@@ -99,7 +99,7 @@ func TestListDefinitionsJSONNoMatchPrintsEmptyArray(t *testing.T) {
 	doctorEnv(t, "")
 
 	out := withJSON(t, func() {
-		if err := listDefinitions("no-such-tool-xyz"); err != nil {
+		if _, err := listDefinitions("no-such-tool-xyz"); err != nil {
 			t.Fatalf("listDefinitions: %v", err)
 		}
 	})

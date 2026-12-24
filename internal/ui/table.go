@@ -71,7 +71,7 @@ func PrintLsTable(entries []LsEntry) error {
 		fmt.Printf(fmtStr, headers[0], headers[1], headers[2], "DEST")
 		fmt.Printf(fmtStr, strings.Repeat("-", w[0]), strings.Repeat("-", w[1]), strings.Repeat("-", w[2]), "----")
 		for _, rec := range pkgs {
-			fmt.Printf(fmtStr, rec.Name, rec.Version, rec.Kind, homeRelative(rec.Dest))
+			fmt.Printf(fmtStr, rec.Name, rec.Version, rec.Kind, lsDest(rec))
 		}
 		return nil
 	}
@@ -89,11 +89,27 @@ func PrintLsTable(entries []LsEntry) error {
 			nameStyle.Width(w[0]).Render(rec.Name),
 			lipgloss.NewStyle().Width(w[1]).Render(rec.Version),
 			dimStyle.Width(w[2]).Render(rec.Kind),
-			dimStyle.Render(homeRelative(rec.Dest)),
+			dimStyle.Render(lsDest(rec)),
 		)
 		fmt.Println(row)
 	}
 	return nil
+}
+
+// lsDest is the DEST cell of rec: where its executables are when they sit in a
+// shared bin directory, e.g. "~/.local/bin/jq" or "~/.local/bin/{uv,uvx}".
+func lsDest(rec state.InstalledApp) string {
+	if rec.Kind != "binaries" || len(rec.Files) == 0 {
+		return homeRelative(rec.Dest)
+	}
+	if len(rec.Files) == 1 {
+		return homeRelative(rec.Files[0])
+	}
+	names := make([]string, len(rec.Files))
+	for i, f := range rec.Files {
+		names[i] = filepath.Base(f)
+	}
+	return homeRelative(rec.Dest) + string(filepath.Separator) + "{" + strings.Join(names, ",") + "}"
 }
 
 // homeRelative shortens a path under the home directory to ~/..., the way
@@ -117,6 +133,9 @@ type RegistryEntry struct {
 	Backend string `json:"backend"`
 	Repo    string `json:"repo"`
 	Source  string `json:"source"` // embedded, registry or user
+	// Description and Homepage are empty for a recipe that sets none.
+	Description string `json:"description,omitempty"`
+	Homepage    string `json:"homepage,omitempty"`
 }
 
 // PrintAvailableTable prints the table of specs available in the embedded registry.
@@ -132,37 +151,39 @@ func PrintAvailableTable(entries []RegistryEntry) error {
 		return s
 	}
 
-	headers := []string{"NAME", "BACKEND", "SOURCE"}
+	headers := []string{"NAME", "BACKEND", "SOURCE", "REPO"}
 	rows := make([][]string, len(entries))
 	for i, r := range entries {
-		rows[i] = []string{r.Name, cell(r.Backend), cell(r.Source)}
+		rows[i] = []string{r.Name, cell(r.Backend), cell(r.Source), cell(r.Repo)}
 	}
 	w := colWidths(headers, rows)
 
 	if !IsColorEnabled() {
-		fmtStr := fmt.Sprintf("%%-%ds %%-%ds %%-%ds %%s\n", w[0], w[1], w[2])
-		fmt.Printf(fmtStr, headers[0], headers[1], headers[2], "REPO")
-		fmt.Printf(fmtStr, strings.Repeat("-", w[0]), strings.Repeat("-", w[1]), strings.Repeat("-", w[2]), "----")
+		fmtStr := fmt.Sprintf("%%-%ds %%-%ds %%-%ds %%-%ds %%s\n", w[0], w[1], w[2], w[3])
+		fmt.Printf(fmtStr, headers[0], headers[1], headers[2], headers[3], "DESCRIPTION")
+		fmt.Printf(fmtStr, strings.Repeat("-", w[0]), strings.Repeat("-", w[1]), strings.Repeat("-", w[2]), strings.Repeat("-", w[3]), "-----------")
 		for _, r := range entries {
-			fmt.Printf(fmtStr, r.Name, cell(r.Backend), cell(r.Source), cell(r.Repo))
+			fmt.Printf(fmtStr, r.Name, cell(r.Backend), cell(r.Source), cell(r.Repo), cell(r.Description))
 		}
 		return nil
 	}
 
-	header := fmt.Sprintf("%s  %s  %s  %s",
+	header := fmt.Sprintf("%s  %s  %s  %s  %s",
 		headerStyle.Width(w[0]).Render(headers[0]),
 		headerStyle.Width(w[1]).Render(headers[1]),
 		headerStyle.Width(w[2]).Render(headers[2]),
-		headerStyle.Render("REPO"),
+		headerStyle.Width(w[3]).Render(headers[3]),
+		headerStyle.Render("DESCRIPTION"),
 	)
 	fmt.Println(header)
 
 	for _, r := range entries {
-		row := fmt.Sprintf("%s  %s  %s  %s",
+		row := fmt.Sprintf("%s  %s  %s  %s  %s",
 			nameStyle.Width(w[0]).Render(r.Name),
 			dimStyle.Width(w[1]).Render(cell(r.Backend)),
 			dimStyle.Width(w[2]).Render(cell(r.Source)),
-			dimStyle.Render(cell(r.Repo)),
+			dimStyle.Width(w[3]).Render(cell(r.Repo)),
+			cell(r.Description),
 		)
 		fmt.Println(row)
 	}
@@ -182,6 +203,10 @@ type OutdatedEntry struct {
 	// Pending is the newest release skipped for being younger than
 	// minimum_release_age, nil if none.
 	Pending *version.PendingRelease `json:"pending,omitempty"`
+	// Error is set, and Installed and Latest empty, when the app could not be
+	// checked. Such an entry is only listed in --json.
+	Error string `json:"error,omitempty"`
+	Hint  string `json:"hint,omitempty"`
 }
 
 // pendingText renders a release held back by minimum_release_age, e.g.
@@ -210,7 +235,7 @@ func PrintOutdatedTable(entries []OutdatedEntry) error {
 	}
 
 	if len(entries) == 0 {
-		fmt.Println("All tools are up to date.")
+		Notice("All tools are up to date.")
 		return nil
 	}
 
@@ -341,9 +366,10 @@ func PrintAuditTable(entries []AuditEntry) error {
 // PrintConfigShow prints the evaluated user configuration path and its data:
 // the effective defaults (configured or built-in), the registry cache
 // location and installed snapshot (if any), and the declared apps.
+// pathSource is the flag or variable that chose path, or "default".
 // ext is the platform's executable extension, substituted for {{ext}} in the
 // apps' dest column.
-func PrintConfigShow(path string, exists bool, defaults config.Defaults, effBin, effOpt, ext string, apps map[string]config.AppEntry, registryCfg config.RegistrySettings, registryDir string, registryMeta *registry.Meta, registryOpenErr error) error {
+func PrintConfigShow(path, pathSource string, exists bool, defaults config.Defaults, effBin, effOpt, ext string, apps map[string]config.AppEntry, registryCfg config.RegistrySettings, registryDir string, registryMeta *registry.Meta, registryOpenErr error) error {
 	if Global.JSON {
 		cache := map[string]any{"dir": registryDir}
 		switch {
@@ -358,6 +384,7 @@ func PrintConfigShow(path string, exists bool, defaults config.Defaults, effBin,
 		}
 		out := map[string]any{
 			"path":               path,
+			"path_source":        pathSource,
 			"exists":             exists,
 			"defaults":           map[string]string{"bin": defaults.Bin, "opt": defaults.Opt},
 			"effective_defaults": map[string]string{"bin": effBin, "opt": effOpt},
@@ -405,11 +432,14 @@ func PrintConfigShow(path string, exists bool, defaults config.Defaults, effBin,
 	}
 
 	fmt.Println()
-	if exists {
-		render("Config", val(path))
-	} else {
-		render("Config", val(path)+" "+dim("(not found — using built-in defaults)"))
+	origin := "(from " + pathSource + ")"
+	if pathSource == "default" {
+		origin = "(default location)"
 	}
+	if !exists {
+		origin += " (not found — using built-in defaults)"
+	}
+	render("Config", val(path)+"  "+dim(origin))
 
 	fmt.Println()
 	section("Defaults")
@@ -499,20 +529,23 @@ func PrintConfigShow(path string, exists bool, defaults config.Defaults, effBin,
 	return nil
 }
 
-// PrintInfoDetail prints an app's details (recipe + installed versions).
+// PrintInfoDetail prints a tool's details (recipe + installed versions).
+// inManifest tells an app the manifest declares from a registry tool, whose app
+// only names the recipe.
 // installed contains all the app's versions present in the state (can be
 // empty). lockedVersion is the version pinned for name in paq.lock.toml, or
 // "" if the app is unpinned or doesn't track "latest". vars carries the
 // offline-resolved template placeholders (platform, arch/os/env overrides,
 // meta-templates, and the version when pinned); fields that still contain an
 // unresolved {{version}}-family placeholder are shown raw instead of resolved.
-func PrintInfoDetail(name string, spec config.Spec, app config.AppEntry, installed []state.InstalledApp, lockedVersion string, vars template.Vars) error {
+func PrintInfoDetail(name string, spec config.Spec, app config.AppEntry, inManifest bool, installed []state.InstalledApp, lockedVersion string, vars template.Vars) error {
 	if Global.JSON {
 		out := map[string]any{
-			"name":      name,
-			"spec":      spec,
-			"app":       app,
-			"installed": installed,
+			"name":        name,
+			"spec":        spec,
+			"app":         app,
+			"in_manifest": inManifest,
+			"installed":   installed,
 		}
 		if lockedVersion != "" {
 			out["locked_version"] = lockedVersion
@@ -532,7 +565,11 @@ func PrintInfoDetail(name string, spec config.Spec, app config.AppEntry, install
 	}
 
 	fmt.Println()
-	render("App", name)
+	if inManifest {
+		render("App", name)
+	} else {
+		render("App", name+" (not in the manifest)")
+	}
 	render("Version", app.Version)
 	if lockedVersion != "" {
 		render("Locked ver", lockedVersion+" (paq.lock.toml)")
@@ -540,10 +577,14 @@ func PrintInfoDetail(name string, spec config.Spec, app config.AppEntry, install
 	render("Dest", app.Dest)
 	fmt.Println()
 	render("Spec", app.Use)
+	render("Description", spec.Description)
+	render("Homepage", spec.Homepage)
 	render("Origin", spec.Origin)
 	render("Backend", spec.Backend)
 	render("Repo", spec.Repo)
 	render("Package", spec.Package)
+	render("Depends", strings.Join(spec.Depends, ", "))
+	render("Default version", spec.DefaultVersion)
 	render("Source", spec.Source)
 	resolvedAsset := resolveOrRaw(spec.Asset, vars)
 	render("Asset", resolvedAsset)
@@ -648,6 +689,8 @@ func PrintSpecDetail(name string, spec config.Spec) error {
 
 	fmt.Println()
 	render("Spec", name)
+	render("Description", spec.Description)
+	render("Homepage", spec.Homepage)
 	render("Origin", spec.Origin)
 	render("Backend", spec.Backend)
 	render("Repo", spec.Repo)

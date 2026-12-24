@@ -1,4 +1,5 @@
 # Meta-package: installs (and records in the manifest) each of its members.
 [modern-unix]
+description = "Modern replacements for cat, diff, find and grep"
 backend = "meta"
 depends = ["bat", "delta", "fd", "ripgrep"]

@@ -1,4 +1,6 @@
 [deno]
+description = "JavaScript and TypeScript runtime"
+homepage = "https://deno.com"
 backend = "github"
 audit = { source = "osv", ecosystem = "crates.io", package = "deno" }
 repo = "denoland/deno"

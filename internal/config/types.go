@@ -28,6 +28,11 @@ type Binary struct {
 
 // Spec is a registry spec: describes how to download and install a tool.
 type Spec struct {
+	// Description says in a few words what the tool is, Homepage where to
+	// read more. Shown by search, info and registry show.
+	Description string `toml:"description"`
+	Homepage    string `toml:"homepage"`
+
 	Backend string `toml:"backend"`
 	Repo    string `toml:"repo"`
 	Asset   string `toml:"asset"`

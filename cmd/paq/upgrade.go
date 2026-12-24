@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/enr/paq/internal/config"
 	"github.com/enr/paq/internal/download"
@@ -17,23 +18,30 @@ import (
 
 var upgradeCmd = &cobra.Command{
 	Use:     "upgrade [app...]",
+	GroupID: groupDaily,
 	Aliases: []string{"up", "u"},
 	Short:   "Upgrade installed tools to a newer version",
 	Long: "Upgrade a tool (or all tools tracked in the manifest) pinned to \"latest\" " +
-		"to the most recent upstream release. Tools pinned to a fixed version are left untouched.",
+		"to the most recent upstream release, replacing the old one. Tools pinned to a fixed version, " +
+		"and versions installed elsewhere with --dest, are left untouched.",
 	Example: `  paq upgrade         # upgrade every "latest"-pinned app in the manifest
   paq upgrade rg      # upgrade a single app
   paq upgrade rg bat  # upgrade multiple apps
+  paq upgrade --dry-run  # show what would change, old files removed included
   paq upgrade gip --min-age 0h  # take a release younger than minimum_release_age`,
 	Args:              cobra.ArbitraryArgs,
 	ValidArgsFunction: completeManifestApps,
 	RunE:              runUpgrade,
 }
 
-var flagUpgradeMinAge string
+var (
+	flagUpgradeMinAge string
+	flagUpgradeDryRun bool
+)
 
 func init() {
 	upgradeCmd.Flags().StringVar(&flagUpgradeMinAge, "min-age", "", minAgeFlagUsage)
+	upgradeCmd.Flags().BoolVar(&flagUpgradeDryRun, "dry-run", false, dryRunFlagUsage)
 	rootCmd.AddCommand(upgradeCmd)
 }
 
@@ -48,7 +56,7 @@ func applyMinAgeFlag(cfg *config.Config, value string) error {
 		return nil
 	}
 	if _, err := version.ParseAge(value); err != nil {
-		return fmt.Errorf("--min-age: %w", err)
+		return usageError{fmt.Sprintf("--min-age: %v", err)}
 	}
 	cfg.MinimumReleaseAgeOverride = value
 	return nil
@@ -69,7 +77,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 	if len(args) == 1 {
 		name := args[0]
 		if _, ok := cfg.Apps[name]; !ok {
-			return fmt.Errorf("app %q not found in manifest (~/.config/paq/config.toml)", name)
+			return fmt.Errorf("app %q not found in manifest (%s)", name, manifestPath())
 		}
 		hooks := appHooks(name, "")
 		if ui.IsTTY() && !ui.Global.JSON {
@@ -84,7 +92,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 		// Validate every name before upgrading anything.
 		for _, name := range args {
 			if _, ok := cfg.Apps[name]; !ok {
-				return fmt.Errorf("app %q not found in manifest (~/.config/paq/config.toml)", name)
+				return fmt.Errorf("app %q not found in manifest (%s)", name, manifestPath())
 			}
 		}
 		names = args
@@ -94,7 +102,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 			if ui.Global.JSON {
 				return printResults([]ui.ActionResult{})
 			}
-			fmt.Println("No apps configured in manifest (~/.config/paq/config.toml): nothing to upgrade.")
+			ui.Notice("No apps configured in manifest (%s): nothing to upgrade.", manifestPath())
 			return nil
 		}
 		for name := range cfg.Apps {
@@ -102,7 +110,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	return runParallel(ctx, names, "upgraded", func(ctx context.Context, name string, hooks *install.Hooks, res *ui.ActionResult) error {
+	return runParallel(ctx, names, batchVerb("upgraded", "to upgrade", flagUpgradeDryRun), func(ctx context.Context, name string, hooks *install.Hooks, res *ui.ActionResult) error {
 		return upgradeApp(ctx, cfg, name, hooks, nil, res)
 	})
 }
@@ -191,6 +199,8 @@ func upgradeApp(ctx context.Context, cfg *config.Config, name string, hooks *ins
 		}
 	}
 
+	replaced := replacedByUpgrade(cfg, name, installed)
+
 	// Install the new version (the pipeline writes the new state record).
 	// IgnoreLock: upgrade's entire job is installing the latest version just
 	// resolved above; without it the pipeline would re-consult paq.lock.toml,
@@ -199,15 +209,25 @@ func upgradeApp(ctx context.Context, cfg *config.Config, name string, hooks *ins
 		hooks = &install.Hooks{}
 	}
 	hooks.IgnoreLock = true
+	hooks.DryRun = flagUpgradeDryRun
 	hooks.OnResult = func(r install.Result) {
+		if r.Plan != nil {
+			res.Name, res.Status = name, "would_upgrade"
+			reportPlan(res, r, plannedRemovals(st, oldVersions(replaced, latest), r.Plan), hooks)
+			return
+		}
 		res.Status, res.Version, res.Dest = "upgraded", r.Version, r.Dest
 	}
 	if err := install.Run(ctx, cfg, name, progress, hooks); err != nil {
 		return err
 	}
 
-	// Remove the old versions left in the state.
-	return cleanupOldVersions(name, latest, installed, ok)
+	if hooks.DryRun {
+		return nil
+	}
+
+	// Remove the old versions the new one replaces.
+	return cleanupOldVersions(name, latest, replaced, ok)
 }
 
 // latestRequestFor builds the version.LatestRequest for a spec's "latest"
@@ -260,18 +280,60 @@ func resolveLatestVersion(ctx context.Context, cfg *config.Config, app config.Ap
 	return latest, nil, err
 }
 
+// replacedByUpgrade returns the installed records an upgrade of name takes the
+// place of: those at the destination its manifest entry gives their version. A
+// version installed elsewhere, side by side with --dest, is left alone.
+func replacedByUpgrade(cfg *config.Config, name string, installed []state.InstalledApp) []state.InstalledApp {
+	var replaced []state.InstalledApp
+	for _, rec := range installed {
+		if dest, err := install.ManifestDest(cfg, name, rec.Version); err == nil && filepath.Clean(rec.Dest) == dest {
+			replaced = append(replaced, rec)
+		}
+	}
+	return replaced
+}
+
+// oldVersions returns the records of versions other than keepVersion: those
+// an upgrade to keepVersion removes.
+func oldVersions(installed []state.InstalledApp, keepVersion string) []state.InstalledApp {
+	var old []state.InstalledApp
+	for _, rec := range installed {
+		if rec.Version != keepVersion {
+			old = append(old, rec)
+		}
+	}
+	return old
+}
+
+// plannedRemovals returns the paths on disk cleanupOldVersions would delete
+// for the old records after an install following plan.
+func plannedRemovals(st *state.State, old []state.InstalledApp, plan *install.Plan) []string {
+	keep := survivingPaths(st, old)
+	for _, p := range append(plan.Paths, plan.Links...) {
+		keep[filepath.Clean(p)] = true
+	}
+	var remove []string
+	for _, rec := range old {
+		paths := rec.OwnedPaths()
+		if rec.Kind == "dir" && !keep[filepath.Clean(rec.Dest)] {
+			paths = append(paths, ownLinks(rec)...)
+		}
+		for _, p := range paths {
+			if _, err := os.Lstat(p); err == nil && !keep[filepath.Clean(p)] {
+				remove = append(remove, p)
+			}
+		}
+	}
+	return remove
+}
+
 // cleanupOldVersions removes the state entries (and their files) for versions
 // other than keepVersion after an upgrade. Paths still owned by a surviving
 // record (including the freshly installed keepVersion, e.g. when both versions
 // share a version-independent destination the pipeline overwrote in-place) are
 // left in place so the cleanup never wipes files the new install still needs.
 func cleanupOldVersions(name, keepVersion string, old []state.InstalledApp, ok func(string, ...any)) error {
-	var toRemove []state.InstalledApp
-	for _, rec := range old {
-		if rec.Version != keepVersion {
-			toRemove = append(toRemove, rec)
-		}
-	}
+	toRemove := oldVersions(old, keepVersion)
 
 	// Compute the paths still owned by records that survive this cleanup from
 	// the current state (which already includes the new keepVersion record).

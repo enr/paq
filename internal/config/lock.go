@@ -8,8 +8,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 
+	"github.com/enr/paq/internal/filelock"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -91,10 +91,17 @@ func LoadLock() (*Lock, error) {
 	return lock, nil
 }
 
-// lockMu serializes the lockfile's load-modify-save sequences: a parallel
-// install/upgrade pins several apps concurrently, and unserialized writers
-// would each overwrite the others' entries (and race on the shared temp file).
-var lockMu sync.Mutex
+// lockLockfile serializes the lockfile's load-modify-save sequences: a parallel
+// install/upgrade, or another paq process, pins other apps concurrently, and
+// unserialized writers would each overwrite the others' entries (and race on
+// the shared temp file).
+func lockLockfile() (unlock func(), err error) {
+	path, err := LockPath()
+	if err != nil {
+		return nil, err
+	}
+	return filelock.Lock(path)
+}
 
 // WriteLockEntry sets (or overwrites) appName's lock entry and rewrites the
 // lockfile. Used after a live "latest" resolution, so a later `paq install`
@@ -105,8 +112,11 @@ var lockMu sync.Mutex
 // the version and tag stay the same (they still name the same release), and
 // dropped otherwise.
 func WriteLockEntry(appName string, entry LockEntry) error {
-	lockMu.Lock()
-	defer lockMu.Unlock()
+	unlock, err := lockLockfile()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	lock, err := LoadLock()
 	if err != nil {
 		return err
@@ -126,8 +136,11 @@ func WriteLockEntry(appName string, entry LockEntry) error {
 // DeleteLockEntry removes appName's lock entry and reports whether there was
 // one. A missing lockfile or entry is not an error: it reports false.
 func DeleteLockEntry(appName string) (bool, error) {
-	lockMu.Lock()
-	defer lockMu.Unlock()
+	unlock, err := lockLockfile()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	lock, err := LoadLock()
 	if err != nil {
 		return false, err

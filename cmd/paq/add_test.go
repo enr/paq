@@ -63,23 +63,23 @@ func TestValidAppKey(t *testing.T) {
 func importEnv(t *testing.T) string {
 	t.Helper()
 	doctorEnv(t, "[defaults]\nbin = \"/opt/test-bin\"\n\n[specs.tool]\nbackend = \"url\"\nsource = \"https://example.com/tool-{{version}}.tar.gz\"\narchive = \"tar.gz\"\nextract = \"tool\"\ndefault_version = \"1.2.3\"\n")
-	withFlag(t, &flagImportAs, "")
-	withFlag(t, &flagImportDest, "")
-	withFlag(t, &flagImportVersion, "")
-	withFlag(t, &flagImportWrite, false)
-	withFlag(t, &flagImportForce, false)
+	withFlag(t, &flagAddAs, "")
+	withFlag(t, &flagAddDest, "")
+	withFlag(t, &flagAddVersion, "")
+	withFlag(t, &flagAddWrite, false)
+	withFlag(t, &flagAddForce, false)
 	return filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "paq", "config.toml")
 }
 
-// TestRunImportPrintsEntryWithoutWriting: without --write, import prints the
+// TestRunAddPrintsEntryWithoutWriting: without --write, import prints the
 // generated entry (default_version, derived dest) and leaves the manifest as is.
-func TestRunImportPrintsEntryWithoutWriting(t *testing.T) {
+func TestRunAddPrintsEntryWithoutWriting(t *testing.T) {
 	manifest := importEnv(t)
 	before := readManifest(t, manifest)
 
 	out := captureStdout(t, func() {
-		if err := runImport(importCmd, []string{"tool"}); err != nil {
-			t.Errorf("runImport: %v", err)
+		if err := runAdd(addCmd, []string{"tool"}); err != nil {
+			t.Errorf("runAdd: %v", err)
 		}
 	})
 	for _, want := range []string{"[apps.tool]", `use = "tool"`, `version = "1.2.3"`, `dest = "/opt/test-bin/tool"`} {
@@ -92,17 +92,17 @@ func TestRunImportPrintsEntryWithoutWriting(t *testing.T) {
 	}
 }
 
-// TestRunImportFlagsOverrideDefaults: --as, --version and --dest end up in
+// TestRunAddFlagsOverrideDefaults: --as, --version and --dest end up in
 // the printed entry.
-func TestRunImportFlagsOverrideDefaults(t *testing.T) {
+func TestRunAddFlagsOverrideDefaults(t *testing.T) {
 	importEnv(t)
-	withFlag(t, &flagImportAs, "tool2")
-	withFlag(t, &flagImportVersion, "9.9.9")
-	withFlag(t, &flagImportDest, "/elsewhere/tool")
+	withFlag(t, &flagAddAs, "tool2")
+	withFlag(t, &flagAddVersion, "9.9.9")
+	withFlag(t, &flagAddDest, "/elsewhere/tool")
 
 	out := withJSON(t, func() {
-		if err := runImport(importCmd, []string{"tool"}); err != nil {
-			t.Errorf("runImport: %v", err)
+		if err := runAdd(addCmd, []string{"tool"}); err != nil {
+			t.Errorf("runAdd: %v", err)
 		}
 	})
 	var doc struct {
@@ -117,22 +117,22 @@ func TestRunImportFlagsOverrideDefaults(t *testing.T) {
 	}
 }
 
-// TestRunImportWriteRefusesExistingEntryWithoutForce: --write adds the entry;
+// TestRunAddWriteRefusesExistingEntryWithoutForce: --write adds the entry;
 // a second --write for the same name fails without --force and replaces the
 // entry with it.
-func TestRunImportWriteRefusesExistingEntryWithoutForce(t *testing.T) {
+func TestRunAddWriteRefusesExistingEntryWithoutForce(t *testing.T) {
 	manifest := importEnv(t)
-	withFlag(t, &flagImportWrite, true)
+	withFlag(t, &flagAddWrite, true)
 
-	if err := runImport(importCmd, []string{"tool"}); err != nil {
+	if err := runAdd(addCmd, []string{"tool"}); err != nil {
 		t.Fatalf("first import --write: %v", err)
 	}
 	if m := readManifest(t, manifest); !strings.Contains(m, `version = "1.2.3"`) {
 		t.Fatalf("manifest after --write has no tool entry:\n%s", m)
 	}
 
-	withFlag(t, &flagImportVersion, "2.0.0")
-	err := runImport(importCmd, []string{"tool"})
+	withFlag(t, &flagAddVersion, "2.0.0")
+	err := runAdd(addCmd, []string{"tool"})
 	var he hintError
 	if !errors.As(err, &he) || !strings.Contains(he.msg, "already exists") {
 		t.Fatalf("second import without --force: err = %v, want an already-exists hintError", err)
@@ -141,8 +141,8 @@ func TestRunImportWriteRefusesExistingEntryWithoutForce(t *testing.T) {
 		t.Errorf("entry overwritten without --force:\n%s", m)
 	}
 
-	withFlag(t, &flagImportForce, true)
-	if err := runImport(importCmd, []string{"tool"}); err != nil {
+	withFlag(t, &flagAddForce, true)
+	if err := runAdd(addCmd, []string{"tool"}); err != nil {
 		t.Fatalf("import --force: %v", err)
 	}
 	m := readManifest(t, manifest)
@@ -151,16 +151,16 @@ func TestRunImportWriteRefusesExistingEntryWithoutForce(t *testing.T) {
 	}
 }
 
-func TestRunImportRejectsUnknownSpecAndBadName(t *testing.T) {
+func TestRunAddRejectsUnknownSpecAndBadName(t *testing.T) {
 	importEnv(t)
 
 	var he hintError
-	if err := runImport(importCmd, []string{"no-such-spec"}); !errors.As(err, &he) || !strings.Contains(he.msg, "not found") {
+	if err := runAdd(addCmd, []string{"no-such-spec"}); !errors.As(err, &he) || !strings.Contains(he.msg, "not found") {
 		t.Errorf("unknown spec: err = %v, want a not-found hintError", err)
 	}
 
-	withFlag(t, &flagImportAs, "bad.name")
-	if err := runImport(importCmd, []string{"tool"}); err == nil || !strings.Contains(err.Error(), "invalid app name") {
+	withFlag(t, &flagAddAs, "bad.name")
+	if err := runAdd(addCmd, []string{"tool"}); err == nil || !strings.Contains(err.Error(), "invalid app name") {
 		t.Errorf("--as bad.name: err = %v, want an invalid app name error", err)
 	}
 }

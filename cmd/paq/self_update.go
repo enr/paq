@@ -37,11 +37,12 @@ const selfUpdateChecksumsSig = "SHA256SUMS.minisig"
 var selfUpdateClient = download.NewClient
 
 var selfUpdateCmd = &cobra.Command{
-	Use:   "self-update",
-	Short: "Update paq itself to the latest release",
-	Long:  "Download the latest release of paq from GitHub and replace the running binary.",
-	Args:  cobra.NoArgs,
-	RunE:  runSelfUpdate,
+	Use:     "self-update",
+	GroupID: groupMaintenance,
+	Short:   "Update paq itself to the latest release",
+	Long:    "Download the latest release of paq from GitHub and replace the running binary.",
+	Args:    cobra.NoArgs,
+	RunE:    runSelfUpdate,
 }
 
 func init() {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -28,7 +29,7 @@ import (
 // see the report/reportOK/reportWarn helpers below.
 type doctorCheck struct {
 	Name    string   `json:"name"`
-	Status  string   `json:"status"` // "ok" or "warn"
+	Status  string   `json:"status"` // "ok", "info" or "warn"
 	Value   string   `json:"value,omitempty"`
 	Note    string   `json:"note,omitempty"`
 	Hint    string   `json:"hint,omitempty"`
@@ -46,11 +47,12 @@ type doctorReport struct {
 }
 
 var doctorCmd = &cobra.Command{
-	Use:   "doctor",
-	Short: "Check paq environment and configuration",
-	Long:  "Print diagnostic information about paq's environment: platform, config/state paths, install directories, and PATH.",
-	Args:  cobra.NoArgs,
-	RunE:  runDoctor,
+	Use:     "doctor",
+	GroupID: groupMaintenance,
+	Short:   "Check paq environment and configuration",
+	Long:    "Print diagnostic information about paq's environment: platform, config/state paths, install directories, and PATH.",
+	Args:    cobra.NoArgs,
+	RunE:    runDoctor,
 }
 
 var (
@@ -71,9 +73,9 @@ func runDoctor(_ *cobra.Command, _ []string) error {
 	// used as a health check.
 	//
 	// Anything paq handles by itself stays a warning at exit 0: a corrupt
-	// registry cache (it falls back to the embedded recipes), a manifest or
-	// state file that does not exist yet, a bin dir outside PATH, an unset
-	// GITHUB_TOKEN.
+	// registry cache (it falls back to the embedded recipes), a bin dir outside
+	// PATH, an unset GITHUB_TOKEN. A manifest, a state file or a cosign that is
+	// not there yet is plain information.
 	//
 	// --strict makes the warnings fail the command too.
 	var checks []doctorCheck
@@ -91,6 +93,15 @@ func runDoctor(_ *cobra.Command, _ []string) error {
 			return
 		}
 		ui.OKField(humanLabel, value)
+	}
+	// reportInfo is for what is merely absent, as on a fresh system: nothing to
+	// fix, and nothing for --strict to fail on.
+	reportInfo := func(jsonName, humanLabel, value, note string) {
+		if ui.Global.JSON {
+			checks = append(checks, doctorCheck{Name: jsonName, Status: "info", Value: value, Note: note})
+			return
+		}
+		ui.InfoField(humanLabel, value, "("+note+")")
 	}
 	reportWarn := func(jsonName, humanLabel, value, note, hint string, isProblem bool, details ...string) {
 		if isProblem {
@@ -131,7 +142,7 @@ func runDoctor(_ *cobra.Command, _ []string) error {
 		reportWarn("config", "Config", "path unknown", pathErr.Error(), "", true)
 	default:
 		if _, statErr := os.Stat(cfgPath); statErr != nil {
-			reportWarn("config", "Config", cfgPath, "not found", "", false)
+			reportInfo("config", "Config", cfgPath, "not created yet, using the built-in defaults")
 		} else if _, parseErr := config.LoadUserConfig(); parseErr != nil {
 			// Stat alone would report a green row for a manifest paq cannot
 			// parse — the one case doctor most needs to surface.
@@ -146,7 +157,7 @@ func runDoctor(_ *cobra.Command, _ []string) error {
 	} else if _, err := os.Stat(stPath); err == nil {
 		reportOK("state", "State", stPath)
 	} else {
-		reportWarn("state", "State", stPath, "not found — no apps installed yet", "", false)
+		reportInfo("state", "State", stPath, "not created yet, no apps installed")
 	}
 
 	// Reconcile the state DB against the filesystem. Counted as a problem:
@@ -210,6 +221,8 @@ func runDoctor(_ *cobra.Command, _ []string) error {
 				value = fmt.Sprintf("%s %s (%s)", c.Path, c.Version, c.Origin)
 			}
 			reportOK("cosign", "Cosign", value)
+		} else if len(cosignWarnings) == 0 {
+			reportInfo("cosign", "Cosign", "not installed", "downloaded on demand for keyless signature checks")
 		} else {
 			reportWarn("cosign", "Cosign", "not installed", "downloaded on demand for keyless signature checks", "", false, cosignWarnings...)
 		}
@@ -217,23 +230,12 @@ func runDoctor(_ *cobra.Command, _ []string) error {
 		// Check whether bin dir is in PATH. Not a "label: value" row in the
 		// human report (a plain OK/Warn line instead), so it bypasses
 		// reportOK/reportWarn to keep that wording exactly as before --json.
-		resolvedBin, err := expandHome(binDir)
+		resolvedBin, err := resolveBinDir(cfg.Defaults)
 		if err != nil {
-			return fmt.Errorf("resolve bin dir: %w", err)
-		}
-		resolvedBin, err = config.AbsDest(resolvedBin)
-		if err != nil {
-			return fmt.Errorf("resolve bin dir: %w", err)
-		}
-		inPath := false
-		for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-			if dir == resolvedBin {
-				inPath = true
-				break
-			}
+			return err
 		}
 		switch {
-		case inPath:
+		case inPath(resolvedBin):
 			if ui.Global.JSON {
 				checks = append(checks, doctorCheck{Name: "path", Status: "ok", Value: "bin dir is in PATH"})
 			} else {
@@ -259,10 +261,7 @@ func runDoctor(_ *cobra.Command, _ []string) error {
 				ui.Hint("restart your terminal to pick up the new PATH")
 			}
 		default:
-			hint := fmt.Sprintf("add `export PATH=\"%s:$PATH\"` to your shell profile", resolvedBin)
-			if runtime.GOOS == "windows" {
-				hint = "run `paq doctor --fix` to add it to your user PATH"
-			}
+			hint := addToPathHint(resolvedBin)
 			// Advisory only: an app installed via `paq install` still runs by
 			// full path, so a bin dir outside PATH is not counted as a problem.
 			warnings++
@@ -322,6 +321,32 @@ func runDoctor(_ *cobra.Command, _ []string) error {
 		return fmt.Errorf("%d warning(s) found (--strict)", warnings)
 	}
 	return nil
+}
+
+// resolveBinDir returns the absolute default bin directory.
+func resolveBinDir(defaults config.Defaults) (string, error) {
+	binDir, _ := config.DefaultDestRoots(defaults)
+	binDir, err := expandHome(binDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve bin dir: %w", err)
+	}
+	if binDir, err = config.AbsDest(binDir); err != nil {
+		return "", fmt.Errorf("resolve bin dir: %w", err)
+	}
+	return binDir, nil
+}
+
+// inPath reports whether dir is an entry of PATH.
+func inPath(dir string) bool {
+	return slices.Contains(filepath.SplitList(os.Getenv("PATH")), dir)
+}
+
+// addToPathHint tells how to put the bin directory on PATH.
+func addToPathHint(dir string) string {
+	if runtime.GOOS == "windows" {
+		return "run `paq doctor --fix` to add it to your user PATH"
+	}
+	return fmt.Sprintf("add `export PATH=\"%s:$PATH\"` to your shell profile", dir)
 }
 
 // githubRateLimitURL is the endpoint doctor checks the token against: it

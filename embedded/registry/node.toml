@@ -1,4 +1,6 @@
 [node]
+description = "Node.js JavaScript runtime"
+homepage = "https://nodejs.org"
 backend = "url"
 source = "https://nodejs.org/dist/v{{version}}/node-v{{version}}-{{os}}-{{arch}}.tar.xz"
 archive = "tar.xz"

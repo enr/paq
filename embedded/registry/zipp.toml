@@ -1,4 +1,6 @@
 [zipp]
+description = "List zip contents and create timestamped zips"
+homepage = "https://enr.github.io/zipp/"
 backend = "github"
 repo = "enr/zipp"
 asset = "zipp-{{version}}_{{os}}_{{arch}}.zip"

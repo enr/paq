@@ -11,6 +11,8 @@
 # which is not an archive paq can extract.
 
 [dbeaver]
+description = "Universal database client"
+homepage = "https://dbeaver.io"
 backend = "github"
 repo = "dbeaver/dbeaver"
 # Tags carry no "v" prefix (e.g. "26.2.3").

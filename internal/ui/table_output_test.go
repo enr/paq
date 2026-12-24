@@ -168,7 +168,7 @@ func TestPrintOutdatedTablePending(t *testing.T) {
 func TestPrintConfigShowJSON(t *testing.T) {
 	apps := map[string]config.AppEntry{"rg": {Use: "rg", Version: "latest"}}
 	out, _ := withGlobal(t, Config{JSON: true}, func() {
-		PrintConfigShow("/home/u/.config/paq.toml", true, config.Defaults{Bin: "/opt/bin"}, "/opt/bin", "/opt/opt", "",
+		PrintConfigShow("/home/u/.config/paq.toml", "default", true, config.Defaults{Bin: "/opt/bin"}, "/opt/bin", "/opt/opt", "",
 			apps, config.RegistrySettings{}, "/home/u/.cache/paq/registry", nil, nil)
 	})
 
@@ -181,7 +181,7 @@ func TestPrintConfigShowJSON(t *testing.T) {
 
 func TestPrintConfigShowPlainNoApps(t *testing.T) {
 	out, _ := withGlobal(t, Config{}, func() {
-		PrintConfigShow("/home/u/.config/paq.toml", false, config.Defaults{}, "/opt/bin", "/opt/opt", "",
+		PrintConfigShow("/home/u/.config/paq.toml", "default", false, config.Defaults{}, "/opt/bin", "/opt/opt", "",
 			nil, config.RegistrySettings{}, "/home/u/.cache/paq/registry", nil, nil)
 	})
 
@@ -200,7 +200,7 @@ func TestPrintConfigShowPlainWithAppsAndRegistryMeta(t *testing.T) {
 	}
 	meta := &registry.Meta{Version: "2024-01-01", FetchedAt: time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)}
 	out, _ := withGlobal(t, Config{}, func() {
-		PrintConfigShow("/home/u/.config/paq.toml", true, config.Defaults{Bin: "/opt/bin"}, "/opt/bin", "/opt/opt", ".exe",
+		PrintConfigShow("/home/u/.config/paq.toml", "default", true, config.Defaults{Bin: "/opt/bin"}, "/opt/bin", "/opt/opt", ".exe",
 			apps, config.RegistrySettings{URL: "https://example.com", PublicKey: "abc"}, "/home/u/.cache/paq/registry", meta, nil)
 	})
 
@@ -216,7 +216,7 @@ func TestPrintConfigShowPlainWithAppsAndRegistryMeta(t *testing.T) {
 
 func TestPrintConfigShowPlainRegistryOpenErr(t *testing.T) {
 	out, _ := withGlobal(t, Config{}, func() {
-		PrintConfigShow("/home/u/.config/paq.toml", true, config.Defaults{}, "/opt/bin", "/opt/opt", "",
+		PrintConfigShow("/home/u/.config/paq.toml", "default", true, config.Defaults{}, "/opt/bin", "/opt/opt", "",
 			nil, config.RegistrySettings{}, "/home/u/.cache/paq/registry", nil, errBadRegistry)
 	})
 
@@ -235,7 +235,7 @@ func TestPrintInfoDetailJSON(t *testing.T) {
 	spec := config.Spec{Backend: "github", Repo: "BurntSushi/ripgrep"}
 	app := config.AppEntry{Version: "14.0.0"}
 	out, _ := withGlobal(t, Config{JSON: true}, func() {
-		PrintInfoDetail("rg", spec, app, nil, "", template.Vars{})
+		PrintInfoDetail("rg", spec, app, true, nil, "", template.Vars{})
 	})
 
 	if !strings.Contains(out, `"name": "rg"`) || !strings.Contains(out, `"Backend": "github"`) {
@@ -247,7 +247,7 @@ func TestPrintInfoDetailPlainNotInstalled(t *testing.T) {
 	spec := config.Spec{Backend: "github", Repo: "BurntSushi/ripgrep", Asset: "rg-{{version}}.tar.gz"}
 	app := config.AppEntry{Use: "rg", Version: "latest"}
 	out, _ := withGlobal(t, Config{}, func() {
-		PrintInfoDetail("rg", spec, app, nil, "", template.Vars{})
+		PrintInfoDetail("rg", spec, app, true, nil, "", template.Vars{})
 	})
 
 	for _, want := range []string{"App:", "rg", "Backend:", "github", "(not installed)"} {
@@ -269,7 +269,7 @@ func TestPrintInfoDetailPlainInstalledAndLocked(t *testing.T) {
 	}
 	vars := template.Vars{Version: "14.0.0", Arch: "amd64"}
 	out, _ := withGlobal(t, Config{}, func() {
-		PrintInfoDetail("rg", spec, app, installed, "14.0.0", vars)
+		PrintInfoDetail("rg", spec, app, true, installed, "14.0.0", vars)
 	})
 
 	for _, want := range []string{"Locked ver:", "14.0.0 (paq.lock.toml)", "rg-14.0.0-amd64.tar.gz", "rg → rg", "Installed ver:", "binaries"} {
