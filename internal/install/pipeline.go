@@ -232,24 +232,41 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	}
 	// Checked on the platform-overridden spec: an [x.<os>] block can set
 	// 'extract' on a spec whose base declares 'binaries'.
-	if ov := spec.ApplyPlatformOverride(plat.OS, plat.Arch, plat.Env); ov.Extract != "" && len(ov.Binaries) > 0 {
+	ov := spec.ApplyPlatformOverride(plat.OS, plat.Arch, plat.Env)
+	if ov.Extract != "" && len(ov.Binaries) > 0 {
 		return fmt.Errorf("spec %q sets both 'extract' and 'binaries': they are mutually exclusive", specName)
+	}
+	// Only the user's own recipes may read local files, not registry ones.
+	local := isLocalSource(ov)
+	if local && spec.Origin != config.OriginUser {
+		return fmt.Errorf("spec %q: a file:// source is only allowed in the manifest's own [specs]", specName)
 	}
 
 	// Warn if the spec configures no verification: the download cannot be
 	// validated (integrity/signature). Verification is the main security
 	// feature, so its absence must stay visible. In strict mode it is fatal.
-	// The npm backend always verifies the sha512 the registry records.
+	// The npm backend always verifies the sha512 the registry records. A local
+	// file is the user's own, so it gets no warning, but strict mode still
+	// refuses it.
 	if !spec.Verify.Enabled() && spec.Backend != "npm" {
 		if hooks.RequireVerify {
 			return fmt.Errorf("%q has no verification configured and strict verification is on (--require-verify or PAQ_REQUIRE_VERIFY): refusing to install it", specName)
 		}
-		warn(fmt.Sprintf("%q has no verification configured: integrity and signature cannot be checked", specName))
+		if !local {
+			warn(fmt.Sprintf("%q has no verification configured: integrity and signature cannot be checked", specName))
+		}
 	}
 
 	client := hooks.HTTPClient
 	if client == nil {
 		client = download.NewClient()
+	}
+	// fetch gets url into a temp file; only a local recipe can use file://.
+	fetch := func(url string, progress download.ProgressFn) (string, error) {
+		if local && strings.HasPrefix(url, fileScheme) {
+			return copyLocal(url)
+		}
+		return download.ToTemp(ctx, client, url, progress)
 	}
 
 	// 2. Resolve the version
@@ -324,26 +341,6 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	}
 	info(fmt.Sprintf("Version: %s (tag: %s)", ver, tag))
 
-	// FEATURE-1: skip if already installed (unless --force). The record alone
-	// is not enough: a restored CI cache or a broken image can keep the state
-	// DB while the files are gone, so a record whose paths are missing on
-	// disk (the drift `paq doctor` reports) is reinstalled.
-	if !hooks.Force {
-		if st, lerr := state.Load(); lerr == nil {
-			if rec, exists := st.Get(appName, ver); exists {
-				if gone := rec.MissingPaths(); len(gone) > 0 {
-					warn(fmt.Sprintf("%s %s is recorded as installed but missing on disk (%s): reinstalling", appName, ver, strings.Join(gone, ", ")))
-				} else {
-					ok(fmt.Sprintf("%s %s is already installed (use --force to reinstall)", appName, ver))
-					if hooks.OnResult != nil {
-						hooks.OnResult(Result{Version: ver, Dest: rec.Dest, AlreadyInstalled: true})
-					}
-					return nil
-				}
-			}
-		}
-	}
-
 	// 3. Build the template variables.
 	versionMajor, versionMinor, versionPatch := version.Parse(ver)
 	versionBuild := version.Build(tag)
@@ -357,6 +354,29 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	vars.VersionMinor = versionMinor
 	vars.VersionPatch = versionPatch
 	vars.VersionBuild = versionBuild
+
+	// FEATURE-1: skip if already installed (unless --force). The record alone
+	// is not enough: a restored CI cache or a broken image can keep the state
+	// DB while the files are gone, so a record whose paths are missing on
+	// disk (the drift `paq doctor` reports) is reinstalled. So is a local file
+	// that changed since: a rebuild keeps the same version.
+	if !hooks.Force {
+		if st, lerr := state.Load(); lerr == nil {
+			if rec, exists := st.Get(appName, ver); exists {
+				if gone := rec.MissingPaths(); len(gone) > 0 {
+					warn(fmt.Sprintf("%s %s is recorded as installed but missing on disk (%s): reinstalling", appName, ver, strings.Join(gone, ", ")))
+				} else if local && localChanged(spec, vars, rec.SHA256, warn) {
+					info(fmt.Sprintf("%s %s changed since it was installed: reinstalling", appName, ver))
+				} else {
+					ok(fmt.Sprintf("%s %s is already installed (use --force to reinstall)", appName, ver))
+					if hooks.OnResult != nil {
+						hooks.OnResult(Result{Version: ver, Dest: rec.Dest, AlreadyInstalled: true})
+					}
+					return nil
+				}
+			}
+		}
+	}
 
 	// 5. Resolve dest. If the app doesn't specify one, derive the default from
 	// the spec and the user-configured base directories ([defaults]).
@@ -506,7 +526,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		}
 		info("Downloading checksum file...")
 		dbg("sha256 checksum URL: %s", checksumURL)
-		checksumPath, err = download.ToTemp(ctx, client, checksumURL, nil)
+		checksumPath, err = fetch(checksumURL, nil)
 		if err != nil {
 			return fmt.Errorf("download checksum: %w", err)
 		}
@@ -524,7 +544,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		}
 		info("Downloading checksum file...")
 		dbg("sha512 checksum URL: %s", checksum512URL)
-		checksum512Path, err = download.ToTemp(ctx, client, checksum512URL, nil)
+		checksum512Path, err = fetch(checksum512URL, nil)
 		if err != nil {
 			return fmt.Errorf("download checksum: %w", err)
 		}
@@ -542,7 +562,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		}
 		info("Downloading signature file...")
 		dbg("minisign signature URL: %s", sigURL)
-		sigPath, err = download.ToTemp(ctx, client, sigURL, nil)
+		sigPath, err = fetch(sigURL, nil)
 		if err != nil {
 			return fmt.Errorf("download signature: %w", err)
 		}
@@ -588,7 +608,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		}
 		info("Downloading cosign signature...")
 		dbg("cosign signature URL: %s", cosignSigURL)
-		cosignSigPath, err = download.ToTemp(ctx, client, cosignSigURL, nil)
+		cosignSigPath, err = fetch(cosignSigURL, nil)
 		if err != nil {
 			return fmt.Errorf("download cosign signature: %w", err)
 		}
@@ -652,6 +672,9 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	// cached archive goes through exactly the same verification below as a
 	// fresh download.
 	cacheDir := download.CacheDir()
+	if local {
+		cacheDir = "" // nothing to save, and every rebuild would add an entry
+	}
 	var cacheKey string
 	if cacheDir != "" {
 		cacheKey, err = verifyPlan.ExpectedSHA256()
@@ -671,7 +694,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		ok(fmt.Sprintf("Using cached %s", assetName))
 	} else {
 		step(fmt.Sprintf("Downloading %s...", assetName))
-		artifactPath, err = download.ToTemp(ctx, client, downloadURL, progress)
+		artifactPath, err = fetch(downloadURL, progress)
 		if err != nil {
 			return fmt.Errorf("download artifact: %w", err)
 		}

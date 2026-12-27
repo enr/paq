@@ -365,7 +365,8 @@ is never rewritten.
 
 An app already installed in the requested version is skipped, unless its
 files are missing on disk (a CI cache that restored the state but not the
-tools, say): then it is reinstalled with a warning.
+tools, say): then it is reinstalled with a warning. A tool installed from a
+`file://` source is also reinstalled when that file has changed.
 
 A recipe with no checksum or signature installs with a warning. With
 `--require-verify`, or `PAQ_REQUIRE_VERIFY=1` in the environment (which also
@@ -939,6 +940,28 @@ source = "https://example.com/releases/mytool-{{version}}-{{os}}-{{arch}}.tar.gz
 archive = "tar.gz"
 strip_components = 1
 ```
+
+A recipe for a tool you build **locally**: the `url` backend also takes a
+`file://` source, either `file://~/path` (relative to your home directory) or
+`file:///absolute/path`:
+
+```toml
+[apps.mytool]
+version = "dev"                # any label: a local file has no "latest"
+
+[specs.mytool]
+backend = "url"
+source = "file://~/dev/mytool/bin/mytool{{ext}}"
+binaries = [{ to = "mytool{{ext}}" }]
+```
+
+The source is a single file, an executable or an archive (with `archive` set);
+directories are not supported. The path is taken literally, without decoding
+`%20` and the like. `paq install` reinstalls the tool whenever the file has
+changed, so there is no need for `--force` after a rebuild; if the file is gone,
+the installed copy is kept with a warning. A missing checksum is not warned
+about, but `--require-verify` still refuses the recipe. Only recipes in your own
+manifest can use `file://`, not those of a registry.
 
 A recipe for a native binary published on **npm**, the way esbuild, biome or
 turbo ship theirs: the package lists one package per platform in its
