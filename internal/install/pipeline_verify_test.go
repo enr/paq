@@ -294,8 +294,7 @@ func TestPipelineSHA256URLAndJSON(t *testing.T) {
 	fileContent := []byte("fake-tool-binary")
 	tgzData := makeFakeTarGz(fileContent)
 
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/checksums/" + runtime.GOOS:
 			// The hash lives in a JSON API, under a path of its own: nothing
@@ -483,8 +482,7 @@ func TestPipelineVerifiesMinisignSignatureOfChecksum(t *testing.T) {
 	binaryContent := []byte("fake-rg-binary")
 	tgzData := makeFakeTarGz(binaryContent)
 
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		checksumFile := fmt.Sprintf("%s  tool-1.0.0.tar.gz\n", sha256hex(tgzData))
 		switch {
 		case strings.HasSuffix(r.URL.Path, ".sha256.minisig"):

@@ -136,14 +136,16 @@ func serveGitHubRelease(t *testing.T, tag string, assets ...route) *httptest.Ser
 	return srv
 }
 
-// isolateState redirects paq's state file to a temp directory, so tests
-// running Run() don't write to the user's real state.
+// isolateState redirects paq's state file and lockfile to a temp directory, so
+// tests running Run() don't write to the user's real ones.
 func isolateState(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
 	if runtime.GOOS == "windows" {
 		t.Setenv("LOCALAPPDATA", dir)
+		t.Setenv("APPDATA", dir)
 	}
 }
 
