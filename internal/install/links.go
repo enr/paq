@@ -21,12 +21,33 @@ func checkLinks(spec config.Spec) error {
 		return fmt.Errorf("'links' only applies to directory installs (no 'extract' or 'binaries')")
 	}
 	for _, l := range spec.Links {
-		clean := filepath.Clean(filepath.FromSlash(l))
-		if filepath.IsAbs(clean) || filepath.VolumeName(clean) != "" || strings.HasPrefix(clean, string(filepath.Separator)) || clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		if clean := filepath.Clean(filepath.FromSlash(l)); clean == "." || !insideDest(clean) {
 			return fmt.Errorf("links entry %q must be a path inside the install directory", l)
 		}
 	}
 	return nil
+}
+
+// checkPathDir validates a recipe's path_dir: like links, a path relative to
+// dest that only makes sense for a directory install. "." is dest itself.
+func checkPathDir(spec config.Spec) error {
+	if spec.PathDir == "" {
+		return nil
+	}
+	if spec.Extract != "" || len(spec.Binaries) > 0 {
+		return fmt.Errorf("'path_dir' only applies to directory installs (no 'extract' or 'binaries')")
+	}
+	if !insideDest(filepath.Clean(filepath.FromSlash(spec.PathDir))) {
+		return fmt.Errorf("path_dir %q must be a path inside the install directory", spec.PathDir)
+	}
+	return nil
+}
+
+// insideDest reports whether clean, a cleaned path, stays inside the
+// directory it is joined to.
+func insideDest(clean string) bool {
+	return !filepath.IsAbs(clean) && filepath.VolumeName(clean) == "" && !strings.HasPrefix(clean, string(filepath.Separator)) &&
+		clean != ".." && !strings.HasPrefix(clean, ".."+string(filepath.Separator))
 }
 
 // createLinks symlinks each of the recipe's links (paths inside dest) into

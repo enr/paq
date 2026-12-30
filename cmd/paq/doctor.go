@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -261,7 +259,7 @@ func runDoctor(_ *cobra.Command, _ []string) error {
 				ui.Hint("restart your terminal to pick up the new PATH")
 			}
 		default:
-			hint := addToPathHint(resolvedBin)
+			hint := addToPathHint(resolvedBin, true)
 			// Advisory only: an app installed via `paq install` still runs by
 			// full path, so a bin dir outside PATH is not counted as a problem.
 			warnings++
@@ -273,6 +271,22 @@ func runDoctor(_ *cobra.Command, _ []string) error {
 			} else {
 				ui.Warn("Bin dir %s is NOT in PATH", resolvedBin)
 				ui.Hint("%s", hint)
+			}
+		}
+
+		// Tools outside the bin dir may be off PATH on purpose (two JDKs side
+		// by side, tools only run through paq exec): plain information.
+		if off := toolsOffPath(resolvedBin); len(off) > 0 {
+			note := "add the directory to PATH, or use `paq exec`"
+			if ui.Global.JSON {
+				checks = append(checks, doctorCheck{
+					Name: "tools_path", Status: "info",
+					Value: fmt.Sprintf("%d tool(s) not in PATH", len(off)), Note: note, Details: off,
+				})
+			} else {
+				for _, t := range off {
+					ui.InfoField("Not in PATH", t, "("+note+")")
+				}
 			}
 		}
 	}
@@ -334,19 +348,6 @@ func resolveBinDir(defaults config.Defaults) (string, error) {
 		return "", fmt.Errorf("resolve bin dir: %w", err)
 	}
 	return binDir, nil
-}
-
-// inPath reports whether dir is an entry of PATH.
-func inPath(dir string) bool {
-	return slices.Contains(filepath.SplitList(os.Getenv("PATH")), dir)
-}
-
-// addToPathHint tells how to put the bin directory on PATH.
-func addToPathHint(dir string) string {
-	if runtime.GOOS == "windows" {
-		return "run `paq doctor --fix` to add it to your user PATH"
-	}
-	return fmt.Sprintf("add `export PATH=\"%s:$PATH\"` to your shell profile", dir)
 }
 
 // githubRateLimitURL is the endpoint doctor checks the token against: it

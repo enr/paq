@@ -21,6 +21,8 @@ windows = "win"
 [node.windows]
 source = "https://nodejs.org/dist/v{{version}}/node-v{{version}}-{{os}}-{{arch}}.zip"
 archive = "zip"
+# node.exe and npm.cmd are in the root: there is no bin/.
+path_dir = "."
 
 # macOS ships a .tar.gz instead of a .tar.xz.
 [node.darwin]

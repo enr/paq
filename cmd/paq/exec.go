@@ -124,13 +124,17 @@ func resolveExecTarget(st *state.State, arg string) (state.InstalledApp, error) 
 }
 
 // execBinDir returns the directory holding rec's executables: the folder of
-// a single file, the bin dir of a multi-binary install, and the bin/
-// subfolder of a directory install when it has one (node, jdk, ...).
+// a single file, the bin dir of a multi-binary install, and for a
+// directory install the recipe's path_dir, else its bin/ subfolder when it has
+// one (node, jdk, ...).
 func execBinDir(rec state.InstalledApp) string {
 	switch rec.Kind {
 	case "file":
 		return filepath.Dir(rec.Dest)
 	case "dir":
+		if rec.PathDir != "" {
+			return rec.PathDir
+		}
 		if fi, err := os.Stat(filepath.Join(rec.Dest, "bin")); err == nil && fi.IsDir() {
 			return filepath.Join(rec.Dest, "bin")
 		}

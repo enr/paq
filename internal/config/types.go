@@ -7,6 +7,7 @@ import "strings"
 type PlatformOverride struct {
 	StripComponents *int   `toml:"strip_components"`
 	Subdir          string `toml:"subdir"`
+	PathDir         string `toml:"path_dir"`
 	Extract         string `toml:"extract"`
 	Chmod           string `toml:"chmod"`
 	Source          string `toml:"source"`
@@ -119,6 +120,10 @@ type Spec struct {
 	// dest (e.g. "bin/perry"), to symlink into the bin directory under their
 	// base name. Not supported on Windows yet.
 	Links []string `toml:"links"`
+	// PathDir is the directory of a directory install, relative to dest ("."
+	// for dest itself), holding the executables: the one to have on PATH.
+	// Only needed when that is not "bin".
+	PathDir string `toml:"path_dir"`
 	// OSOverrides contains per-OS field overrides (e.g. [jdk.darwin]).
 	OSOverrides map[string]PlatformOverride `toml:"-"`
 	// MuslOverride contains the field overrides for musl-based Linux systems
@@ -230,6 +235,9 @@ func (r Spec) applyOverride(ov PlatformOverride) Spec {
 	}
 	if ov.Subdir != "" {
 		r.Subdir = ov.Subdir
+	}
+	if ov.PathDir != "" {
+		r.PathDir = ov.PathDir
 	}
 	if ov.Extract != "" {
 		r.Extract = ov.Extract

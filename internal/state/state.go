@@ -34,7 +34,10 @@ type InstalledApp struct {
 	// Links are the symlinks into the bin directory created for a directory
 	// install (the recipe's links). Uninstall removes those still pointing
 	// inside Dest.
-	Links       []string  `json:"links,omitempty"`
+	Links []string `json:"links,omitempty"`
+	// PathDir is the directory, inside Dest, holding the executables of a
+	// directory install whose recipe sets path_dir.
+	PathDir     string    `json:"path_dir,omitempty"`
 	Source      string    `json:"source"`
 	SHA256      string    `json:"sha256"`
 	InstalledAt time.Time `json:"installed_at"`
