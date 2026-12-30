@@ -1,0 +1,26 @@
+# Installed as a directory: bin/forge finds the compiler backend in the sibling
+# backend/. Run "forge setup" once after installing: it copies the backend and
+# keeps its build store in ~/.forge.
+
+[forge]
+description = "Rust compiler backend and multi-language build cache"
+homepage = "https://forge.prismsdk.dev"
+backend = "github"
+repo = "0xtlt/forge"
+asset = "forge-v{{version}}-{{rust_target}}.tar.gz"
+archive = "tar.gz"
+# The second one holds Go toolchains, used only when building Go.
+external_dirs = ["~/.forge", "~/.cache/forge"]
+links = ["bin/forge"]
+platforms = ["linux/amd64", "linux/arm64", "darwin/arm64", "windows/amd64"]
+
+[forge.arch]
+amd64 = "x86_64"
+arm64 = "aarch64"
+
+# No musl builds: musl systems get the gnu one (it needs gcompat to run).
+[forge.env]
+musl = "gnu"
+
+[forge.verify]
+sha256_asset = "SHA256SUMS.txt"

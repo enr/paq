@@ -49,8 +49,8 @@ func TestSearchMatchesDescriptionWords(t *testing.T) {
 	if got := search("text editor"); len(got) != 2 {
 		t.Errorf("search \"text editor\" = %+v, want fresh and micro", got)
 	}
-	// Not a substring match on the description.
-	if got := search("rg"); len(got) != 1 || got["ripgrep"].Name == "" {
-		t.Errorf("search rg = %+v, want only ripgrep", got)
+	// Not a substring match on the description ("forge" matches by name).
+	if got := search("rg"); len(got) != 2 || got["ripgrep"].Name == "" || got["forge"].Name == "" {
+		t.Errorf("search rg = %+v, want only ripgrep and forge", got)
 	}
 }
