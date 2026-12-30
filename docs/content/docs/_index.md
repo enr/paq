@@ -827,7 +827,7 @@ recipe and change what you need. paq warns about a user recipe that shadows an
 embedded one without setting a `backend`.
 
 The embedded registry currently ships `bat`, `biome`, `bun`, `cosign`, `dbeaver`,
-`delta`, `deno`, `esbuild`, `fd`, `fresh`, `gh`, `gip`, `go`, `goss`, `hugo`, `inner`, `jdk`, `jq`,
+`delta`, `deno`, `esbuild`, `fd`, `forge`, `fresh`, `gh`, `gip`, `go`, `goss`, `hugo`, `inner`, `jdk`, `jq`,
 `maven`, `micro`, `node`, `nub`, `perryts`, `porffor`, `rclone`, `ripgrep`, `runp`, `shellcheck`, `terraform`,
 `vscode`, `yq`, `zipp` and `temurin-11`/`temurin-17`/`temurin-21`/`temurin-26`. Run
 `paq registry list` for the definitive list of what your binary knows about.
