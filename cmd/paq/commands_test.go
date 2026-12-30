@@ -114,7 +114,7 @@ func TestSimilarSpecsSuggestsTypos(t *testing.T) {
 	}
 }
 
-// Only the very first install warns that the bin dir is not on PATH.
+// Only the first install into the bin dir warns that it is not on PATH.
 func TestFirstInstallWarnsAboutPATH(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("bin")) }))
 	defer srv.Close()

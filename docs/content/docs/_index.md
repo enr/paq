@@ -310,7 +310,7 @@ paq never prunes the cache: delete the directory to clear it.
 | `paq registry status` | `reg` | Show the embedded vs external registry state and overrides |
 | `paq registry update` | `reg` | Download, verify and install the latest registry snapshot |
 | `paq config show` | | Show the config path and what chose it, effective default directories, registry cache, and apps |
-| `paq doctor` | | Check the paq environment, paths, `PATH`, installed-tool drift and that GitHub accepts `GITHUB_TOKEN`; exits non-zero on problems (a rejected token is one), and with `--strict` on warnings too. What a fresh system merely lacks (manifest, state, cosign) is shown as information, not as a warning |
+| `paq doctor` | | Check the paq environment, paths, `PATH`, installed-tool drift and that GitHub accepts `GITHUB_TOKEN`; exits non-zero on problems (a rejected token is one), and with `--strict` on warnings too. What a fresh system merely lacks (manifest, state, cosign) is shown as information, not as a warning, and so are the installed tools whose directory is not in `PATH` |
 | `paq self-update` | | Update paq itself to the latest release |
 | `paq version` | | Print the paq version |
 | `paq completion <shell>` | | Print a shell completion script (`bash`, `zsh`, `fish`, `powershell`) |
@@ -385,8 +385,12 @@ The summary counts the tools actually installed apart from those that already
 were (`1 installed, 2 already installed`).
 
 The output shows the progress and the result; add `--verbose` for the download
-URL, the release tag and each verification step. The very first install also
-warns when the bin directory is not in `PATH`.
+URL, the release tag and each verification step.
+
+When a tool is the first one installed in a directory that is not in `PATH`,
+paq warns and shows how to add it. For a directory install (`go`, `node`, ...)
+that is `bin/` inside it, or the recipe's [`path_dir`](#where-the-executables-of-a-directory-install-are).
+`upgrade` does the same when the destination changes with the version.
 
 | Flag | Description |
 |------|-------------|
@@ -562,8 +566,9 @@ paq exec jdk maven -- mvn -v             # several tools at once
 ```
 
 The bin directory is the folder of a single-file tool, the destination of a
-multi-binary one, and `bin/` inside a directory install when it has one
-(`node`, `jdk`, ...).
+multi-binary one, and for a directory install the recipe's
+[`path_dir`](#where-the-executables-of-a-directory-install-are), else `bin/`
+when it has one (`node`, `jdk`, ...).
 
 On Linux and macOS the command replaces the paq process, so signals (a
 supervisor's `SIGTERM`, say) reach it directly.
@@ -879,7 +884,7 @@ amd64 = "musl"   # x86_64 ships only musl; other arches keep the default gnu
 ```
 
 When a platform needs a different `asset`/`source`, `archive`, `extract`,
-`chmod`, `strip_components` or `subdir`, put it in a per-OS section
+`chmod`, `strip_components`, `subdir` or `path_dir`, put it in a per-OS section
 `[specs.mytool.<os>]`, optionally refined per arch with
 `[specs.mytool.<os>.<arch>]` (the arch section is applied after the OS one):
 
@@ -1221,6 +1226,25 @@ version) but never a file or link it did not create: it warns and skips it.
 `paq uninstall` removes the links still pointing inside the removed
 destination. On Windows no links are created yet: paq warns, and the tool is
 reachable by adding its directory to `PATH` or with `paq exec`.
+
+### Where the executables of a directory install are
+
+paq expects the executables of a directory install in its `bin/`: that is the
+directory it warns about when missing from `PATH`, and the one `paq exec` uses.
+When they are elsewhere, set `path_dir`, relative to the destination (`"."` is
+the destination itself). It can differ per OS:
+
+```toml
+[specs.mytool]
+path_dir = "tools/cli"
+
+[specs.mytool.windows]
+path_dir = "."
+```
+
+Without `path_dir` and without a `bin/`, paq does not guess and gives no
+warning. A tool with [`links`](#linking-executables-of-a-directory-install) is
+reached through the bin directory, so that is the one checked.
 
 ### Directories created by the tool
 

@@ -603,6 +603,7 @@ func PrintInfoDetail(name string, spec config.Spec, app config.AppEntry, inManif
 		render("Strip", fmt.Sprintf("%d", spec.StripComponents))
 	}
 	render("Subdir", spec.Subdir)
+	render("Path dir", spec.PathDir)
 	render("SHA256", spec.Verify.SHA256)
 	render("SHA256Asset", resolveOrRaw(spec.Verify.SHA256Asset, vars))
 
@@ -712,6 +713,7 @@ func PrintSpecDetail(name string, spec config.Spec) error {
 		render("Strip", fmt.Sprintf("%d", spec.StripComponents))
 	}
 	render("Subdir", spec.Subdir)
+	render("Path dir", spec.PathDir)
 	render("Chmod", spec.Chmod)
 	renderMap("OS", spec.OS)
 	renderMap("Arch", spec.Arch)

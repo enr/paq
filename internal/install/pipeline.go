@@ -236,6 +236,9 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 	if ov.Extract != "" && len(ov.Binaries) > 0 {
 		return fmt.Errorf("spec %q sets both 'extract' and 'binaries': they are mutually exclusive", specName)
 	}
+	if err := checkPathDir(ov); err != nil {
+		return fmt.Errorf("spec %q: %w", specName, err)
+	}
 	// Only the user's own recipes may read local files, not registry ones.
 	local := isLocalSource(ov)
 	if local && spec.Origin != config.OriginUser {
@@ -784,6 +787,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 
 	var kind string
 	var installedFiles, links []string
+	var pathDir string
 	switch {
 	case spec.Extract != "":
 		// Dest is a file.
@@ -826,6 +830,13 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 		if links, err = createLinks(spec.Links, dest, binDir, warn); err != nil {
 			return err
 		}
+		if spec.PathDir != "" {
+			pathDir = filepath.Join(dest, filepath.FromSlash(spec.PathDir))
+			if fi, err := os.Stat(pathDir); err != nil || !fi.IsDir() {
+				warn(fmt.Sprintf("path_dir %q is not a directory in %s: ignoring it", spec.PathDir, dest))
+				pathDir = ""
+			}
+		}
 	}
 	// A binary whose dynamic loader is missing installs fine but cannot run
 	// (e.g. a glibc build on Alpine): say so now rather than at first use.
@@ -856,6 +867,7 @@ func Run(ctx context.Context, cfg *config.Config, appName string, progress downl
 			Files:        installedFiles,
 			ExternalDirs: externalDirs,
 			Links:        links,
+			PathDir:      pathDir,
 			Source:       downloadURL,
 			SHA256:       artifactSHA256,
 			InstalledAt:  time.Now().UTC(),

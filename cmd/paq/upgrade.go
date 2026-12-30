@@ -63,6 +63,10 @@ func applyMinAgeFlag(cfg *config.Config, value string) error {
 }
 
 func runUpgrade(cmd *cobra.Command, args []string) error {
+	return warnNewPathDirs(func() error { return upgradeTools(cmd, args) })
+}
+
+func upgradeTools(cmd *cobra.Command, args []string) error {
 	cfg, err := loadConfig()
 	if err != nil {
 		return err

@@ -31,6 +31,24 @@ func TestCheckLinks(t *testing.T) {
 	}
 }
 
+func TestCheckPathDir(t *testing.T) {
+	for _, dir := range []string{"", ".", "bin", "Contents/Home/bin"} {
+		if err := checkPathDir(config.Spec{PathDir: dir}); err != nil {
+			t.Errorf("path_dir %q: %v", dir, err)
+		}
+	}
+	for name, spec := range map[string]config.Spec{
+		"with extract":  {Extract: "tool", PathDir: "bin"},
+		"with binaries": {Binaries: []config.Binary{{From: "tool"}}, PathDir: "bin"},
+		"absolute":      {PathDir: "/usr/bin"},
+		"escaping":      {PathDir: "../bin"},
+	} {
+		if err := checkPathDir(spec); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
 // installLinked installs a directory app whose recipe links its "rg" into
 // binDir, and returns the warnings emitted.
 func installLinked(t *testing.T, binDir, dest string) []string {
